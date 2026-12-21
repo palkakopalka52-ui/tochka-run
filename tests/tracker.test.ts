@@ -58,32 +58,124 @@ test('После выпадения GPS во время паузы нельзя 
   assert.equal(measure(run, before, sample(60, 90)).count, 2)
   assert.equal(measure(run, before, sample(60, 91)).count, 1)
 })
-test('Получение старта запрашивает точное положение и возвращает только координаты', async () => {
-  let result = sample(0, 1)
+test('Приблизительные замеры работают только локально и требуют подтверждения финиша', () => {
+  for (const accuracy of [0, 36, 80, 100]) {
+    const path = clean.slice(0, 19).map((s) => ({ ...s, accuracy }))
+    path.push(sample(560, 190, accuracy))
+    assert.throws(() => checkTrack(run, path, now, 'local'), /повторного замера/)
+    path.push(sample(560, 191, accuracy))
+    assert.throws(() => checkTrack(run, path, now, 'local'), /повторного замера/)
+    path.push(sample(560, 193, accuracy))
+    assert.deepEqual(checkTrack(run, path, now, 'local'), { meters: 560, seconds: 193 })
+    assert.throws(() => checkTrack(run, path, now), /35 м/)
+  }
+  assert.deepEqual(checkTrack(run, clean, now, 'local'), checkTrack(run, clean, now))
+})
+
+test('Слабый сигнал не засчитывает прыжки, дрожание на месте и одиночное попадание в цель', () => {
+  for (const accuracy of [0, 80, 100]) {
+    const path = clean.map((s) => ({ ...s, accuracy }))
+    const idle = path.map((s, i) => ({ ...s, ...pos(i % 2 ? 30 : 0) }))
+    const start = idle.reduce((p, s) => measure(run, p, s, 'local'), newTrack())
+    assert.equal(start.meters, 0)
+    assert.equal(measure(run, start, sample(190, 203, accuracy), 'local').count, idle.length)
+    const single = path.slice(0, -1)
+    for (const tail of [
+      [sample(580, 209, accuracy)],
+      [sample(540, 193, accuracy), sample(590, 199, accuracy)],
+    ]) {
+      assert.throws(() => checkTrack(run, [...single, ...tail], now, 'local'), /повторного замера/)
+    }
+  }
+  for (const accuracy of [101, -1, Infinity, NaN]) {
+    assert.equal(measure(run, newTrack(), sample(0, 0, accuracy), 'local').count, 0)
+  }
+})
+
+test('Геолокация уточняет старт, выбирает лучший замер в городе и выключает подписку', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  let watches = 0,
+    cleared = 0
+  let emit: (s: Sample) => void = () => assert.fail('Нет подписки')
+  let fail: (code: number) => void = () => assert.fail('Нет подписки')
   Object.defineProperty(navigator, 'geolocation', {
     configurable: true,
     value: {
-      getCurrentPosition(
+      watchPosition(
         onPosition: PositionCallback,
-        _error: PositionErrorCallback,
+        error: PositionErrorCallback,
         options: PositionOptions,
       ) {
         assert.equal(options.maximumAge, 0)
         assert.equal(options.enableHighAccuracy, true)
-        onPosition({
-          coords: { latitude: result.lat, longitude: result.lon, accuracy: result.accuracy },
-          timestamp: result.time,
-        } as GeolocationPosition)
+        emit = (s) =>
+          onPosition({
+            coords: { latitude: s.lat, longitude: s.lon, accuracy: s.accuracy },
+            timestamp: s.time,
+          } as GeolocationPosition)
+        fail = (code) => error({ code } as GeolocationPositionError)
+        return watches++
+      },
+      clearWatch(id: number) {
+        assert.equal(id, cleared++)
       },
     },
   })
-  try {
-    assert.deepEqual(await locate(), center)
-    result = sample(0, 1, 65)
-    await assert.rejects(locate(), /точност/)
-    result = sample(20000, 1)
-    await assert.rejects(locate(), /Ростов/)
-  } finally {
+  t.after(() => {
     Reflect.deleteProperty(navigator, 'geolocation')
-  }
+  })
+  const updates: string[] = []
+  const precise = locate(false, 'ranked', (message) => updates.push(message))
+  emit(sample(0, 1, 0))
+  emit(sample(10, 2, 80))
+  emit(sample(20, 3, 35))
+  assert.deepEqual((await precise).point, pos(20))
+  assert.match(updates[0], /неизвестна/)
+  assert.match(updates[1], /±80 м/)
+  assert.equal(cleared, 1)
+  emit(sample(0, 5, 65))
+  assert.equal(updates.length, 2)
+
+  const rough = locate(false, 'local')
+  emit(sample(0, 0, 0))
+  emit(sample(10, 1, 72))
+  emit(sample(20, 2, 85))
+  emit(sample(20000, 3, 2))
+  t.mock.timers.tick(6500)
+  const best = await rough
+  assert.deepEqual(best.point, pos(10))
+  assert.equal(best.accuracy, 72)
+  const unknown = locate(false, 'local')
+  emit(sample(0, 1, 0))
+  t.mock.timers.tick(6500)
+  assert.equal((await unknown).accuracy, 0)
+
+  const ranked = locate()
+  emit(sample(0, 1, 65))
+  t.mock.timers.tick(6500)
+  await assert.rejects(ranked, /±65 м.*35 м/)
+  const coarse = locate(false, 'local')
+  emit(sample(0, 1, 800))
+  t.mock.timers.tick(6500)
+  const preview = await coarse
+  assert.equal(preview.previewOnly, true)
+  assert.equal(preview.accuracy, 800)
+  assert.equal(best.previewOnly, false)
+  const outside = locate(false, 'local')
+  emit(sample(20000, 1))
+  t.mock.timers.tick(6500)
+  await assert.rejects(outside, /Ростов/)
+
+  const denied = locate(false, 'local')
+  emit(sample(0, 1, 80))
+  fail(1)
+  await assert.rejects(denied, /Разреши доступ/)
+  const timeout = locate()
+  t.mock.timers.tick(25000)
+  await assert.rejects(timeout, /Не дождались/)
+  const controller = new AbortController()
+  const cancel = locate(false, 'local', undefined, controller.signal)
+  controller.abort()
+  await assert.rejects(cancel, { name: 'AbortError' })
+  assert.equal(watches, cleared)
 })

@@ -1,6 +1,15 @@
 import { useCallback, useLayoutEffect, useRef, useState } from 'react'
-import { gapSeconds, inArea, maxAccuracy, measure, newTrack } from '../shared.ts'
-import type { Active, Mode, Point, Sample } from '../shared.ts'
+import {
+  accuracyText,
+  gapSeconds,
+  inArea,
+  maxAccuracy,
+  measure,
+  newTrack,
+  precise,
+  usableAccuracy,
+} from '../shared.ts'
+import type { Active, GpsPolicy, Mode, Point, Sample } from '../shared.ts'
 import { checkTelegramGPS, isForeground, telegramFix, telegramGPS, LocationTimeout } from './telegram.ts'
 
 const options: PositionOptions = { enableHighAccuracy: true, maximumAge: 0, timeout: 15000 }
@@ -16,44 +25,95 @@ function getGPS() {
   if (!navigator.geolocation) throw new Error('В этом браузере нет доступа к GPS. Выбери старт без GPS.')
   return navigator.geolocation
 }
-export async function locate(viaTelegram = telegramGPS()): Promise<Point> {
-  const signal = new AbortController().signal
-  if (viaTelegram && (await checkTelegramGPS(signal))) {
-    const { lat, lon, accuracy } = await telegramFix(signal)
-    return validStart({ lat, lon }, accuracy)
-  }
-  return browserStart()
-}
-function validStart(point: Point, accuracy: number) {
-  if (!(accuracy > 0 && accuracy <= maxAccuracy))
-    throw Error('Низкая точность GPS. Выйди на открытое место и повтори.')
-  if (!inArea(point)) throw Error('GPS-забеги доступны в Ростове-на-Дону. Выбери старт в центре.')
-  return point
-}
-function browserStart(): Promise<Point> {
-  return new Promise((resolve, reject) => {
-    const gps = getGPS()
-    gps.getCurrentPosition(
-      ({ coords }) => {
-        try {
-          resolve(validStart({ lat: coords.latitude, lon: coords.longitude }, coords.accuracy))
-        } catch (e) {
-          reject(e)
+export type StartFix = { point: Point; accuracy: number; received: number; previewOnly: boolean }
+
+export async function locate(
+  viaTelegram = telegramGPS(),
+  policy: GpsPolicy = 'ranked',
+  onStatus: (message: string) => void = () => {},
+  signal?: AbortSignal,
+): Promise<StartFix> {
+  signal?.throwIfAborted()
+  let unsubscribe: (() => void) | undefined
+  let timer: ReturnType<typeof setTimeout> | undefined
+  let abort: (() => void) | undefined
+  try {
+    return await new Promise<StartFix>((resolve, reject) => {
+      let best: StartFix | undefined
+      let received = false
+      const finish = () => {
+        if (!received) return reject(Error(locationError(3)))
+        if (!best)
+          return reject(
+            Error('GPS-забеги доступны в Ростове-на-Дону. Проверь позицию или выбери старт в центре.'),
+          )
+        if (best.previewOnly && policy === 'ranked') {
+          return reject(
+            Error(
+              accuracyText(best.accuracy) +
+                '. Нужна погрешность до ' +
+                maxAccuracy +
+                ' м. Включи точную геопозицию для ' +
+                (viaTelegram
+                  ? 'Telegram или выбери GPS встроенного браузера.'
+                  : 'браузера и попробуй снова.'),
+            ),
+          )
         }
-      },
-      (e) => reject(new Error(locationError(e.code))),
-      options,
-    )
-  })
+        resolve(best)
+      }
+      abort = () => reject(signal?.reason)
+      signal?.addEventListener('abort', abort, { once: true })
+      const deadline = Date.now() + 25000
+      timer = setTimeout(finish, 25000)
+      unsubscribe = follow(
+        viaTelegram,
+        ({ lat, lon, accuracy }) => {
+          if (!received) {
+            received = true
+            clearTimeout(timer)
+            timer = setTimeout(finish, Math.min(6500, deadline - Date.now()))
+          }
+          const point = { lat, lon }
+          if (
+            inArea(point) &&
+            Number.isFinite(accuracy) &&
+            accuracy >= 0 &&
+            (!best || !best.accuracy || (accuracy > 0 && accuracy <= best.accuracy))
+          )
+            best = {
+              point,
+              accuracy,
+              received: Date.now(),
+              previewOnly: !usableAccuracy(accuracy, policy),
+            }
+          if (best && precise(best.accuracy)) return finish()
+          onStatus(
+            best
+              ? accuracyText(best.accuracy) + '. Уточняем старт…'
+              : 'Позиция вне Ростова. Уточняем старт…',
+          )
+        },
+        (message) => reject(Error(message)),
+        onStatus,
+        1500,
+      )
+    })
+  } finally {
+    clearTimeout(timer)
+    if (abort) signal?.removeEventListener('abort', abort)
+    unsubscribe?.()
+  }
 }
 
 // LocationManager returns a single fix. Never overlap native requests and
 // suspend both sources while the Mini App is in the background.
 function follow(
   viaTelegram: boolean,
-  fix: (sample: Sample) => void,
+  fix: (sample: Sample) => boolean | void,
   fail: (message: string) => void,
   warn: (message: string) => void,
+  interval = 3000,
 ) {
   let cancel: (() => void) | undefined
   function update() {
@@ -64,22 +124,22 @@ function follow(
     }
     const controller = new AbortController()
     const { signal } = controller
-    let timer: number | undefined, watch: number | undefined
+    let timer: ReturnType<typeof setTimeout> | undefined, watch: number | undefined
     cancel = () => {
       controller.abort()
-      window.clearTimeout(timer)
+      clearTimeout(timer)
       if (watch !== undefined) navigator.geolocation.clearWatch(watch)
     }
     async function poll() {
       try {
         const sample = await telegramFix(signal)
         if (!signal.aborted && isForeground()) fix(sample)
-        if (!signal.aborted) timer = window.setTimeout(poll, 3000)
+        if (!signal.aborted) timer = setTimeout(poll, interval)
       } catch (err) {
         if (signal.aborted) return
         if (err instanceof LocationTimeout) {
           warn('Нет ответа от Telegram. Ждём GPS…')
-          timer = window.setTimeout(poll, 3000)
+          timer = setTimeout(poll, interval)
         } else fail(err instanceof Error ? err.message : locationError(2))
       }
     }
@@ -93,23 +153,44 @@ function follow(
         })
     } else {
       try {
-        watch = getGPS().watchPosition(
-          ({ coords, timestamp }) => {
-            if (!signal.aborted && isForeground())
-              fix({
-                lat: coords.latitude,
-                lon: coords.longitude,
-                accuracy: coords.accuracy,
-                time: timestamp,
-              })
-          },
-          (e) => {
-            if (signal.aborted) return
-            if (e.code === 1) fail(locationError(e.code))
-            else warn('Нет сигнала GPS. Ждём восстановления.')
-          },
-          options,
-        )
+        const gps = getGPS()
+        const onError = (e: GeolocationPositionError) => {
+          if (signal.aborted) return
+          if (e.code === 1) fail(locationError(e.code))
+          else warn('Нет сигнала GPS. Ждём восстановления.')
+        }
+        // watchPosition may go quiet when the runner stops at a checkpoint.
+        // Request one fresh fix if the watch hasn't confirmed it in time.
+        let confirmation = 0
+        const onPosition = ({ coords, timestamp }: GeolocationPosition) => {
+          if (signal.aborted || !isForeground()) return
+          const needsConfirmation = fix({
+            lat: coords.latitude,
+            lon: coords.longitude,
+            accuracy: coords.accuracy,
+            time: timestamp,
+          })
+          if (!needsConfirmation) {
+            clearTimeout(timer)
+            timer = undefined
+            confirmation++
+          } else if (timer === undefined) {
+            const current = ++confirmation
+            timer = setTimeout(() => {
+              if (signal.aborted || !isForeground()) return
+              gps.getCurrentPosition(
+                (position) => {
+                  if (current === confirmation) onPosition(position)
+                },
+                (error) => {
+                  if (current === confirmation) onError(error)
+                },
+                options,
+              )
+            }, 2500)
+          }
+        }
+        watch = gps.watchPosition(onPosition, onError, options)
       } catch (e) {
         queueMicrotask(() => {
           if (!signal.aborted) fail(e instanceof Error ? e.message : locationError(2))
@@ -117,13 +198,13 @@ function follow(
       }
     }
   }
-  document.addEventListener('visibilitychange', update)
-  window.addEventListener('tochka-visibility', update)
+  globalThis.document?.addEventListener('visibilitychange', update)
+  globalThis.window?.addEventListener('tochka-visibility', update)
   update()
   return () => {
     cancel?.()
-    document.removeEventListener('visibilitychange', update)
-    window.removeEventListener('tochka-visibility', update)
+    globalThis.document?.removeEventListener('visibilitychange', update)
+    globalThis.window?.removeEventListener('tochka-visibility', update)
   }
 }
 
@@ -174,7 +255,7 @@ function keepScreenAwake() {
   }
 }
 
-export function useTracker(active: Active | null, mode: Mode, viaTelegram: boolean) {
+export function useTracker(active: Active | null, mode: Mode, viaTelegram: boolean, policy: GpsPolicy) {
   const [reading, setReading] = useState(empty)
   const cleanup = useRef<null | (() => void)>(null)
   const release = useCallback(() => {
@@ -245,20 +326,21 @@ export function useTracker(active: Active | null, mode: Mode, viaTelegram: boole
     unsubscribe = follow(
       viaTelegram,
       (s) => {
-        progress = measure(active, progress, s)
-        const { meters, warning, next, count } = progress
+        progress = measure(active, progress, s, policy)
+        const { meters, warning, next, count, nearSince } = progress
         if (warning) {
           setReading((r) => ({ ...r, message: warning }))
-          return
+          return nearSince !== undefined
         }
         setReading((r) => ({
           ...r,
           samples: [...r.samples, s],
           meters: Math.round(meters),
           next,
-          message: '',
+          message: nearSince === undefined ? '' : 'Ты у точки. Подожди ещё один замер GPS.',
         }))
         if (count >= 20000) fail('Достигнут лимит записи. Заверши забег, если цель уже пройдена.')
+        return nearSince !== undefined
       },
       fail,
       (message) => setReading((r) => ({ ...r, message })),

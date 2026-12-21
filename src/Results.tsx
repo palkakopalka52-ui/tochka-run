@@ -163,7 +163,11 @@ export function HistoryPage({ state, mode }: { state: State; mode: Mode }) {
               </small>
             </div>
             <div className="right">
-              <strong>{r.status === 'done' ? len(r.meters) : 'Отказ'}</strong>
+              <strong>
+                {r.status === 'done'
+                  ? (r.precision === 'approximate' ? '≈ ' : '') + len(r.meters)
+                  : 'Отказ'}
+              </strong>
               {r.status === 'done' && <small>{time(r.seconds)}</small>}
             </div>
           </li>

@@ -1,5 +1,5 @@
 import { Play, Flag, CircleHelp, MapPin, Square } from 'lucide-react'
-import { levels, distance } from '../shared.ts'
+import { accuracyText, levels, distance, precise } from '../shared.ts'
 import type { Active, Mode } from '../shared.ts'
 import type { useTracker } from './useTracker.ts'
 import { len, time } from './client.ts'
@@ -12,11 +12,24 @@ type Props = {
   mode: Mode
   tr: ReturnType<typeof useTracker>
   busy: boolean
+  startAccuracy?: number
+  changeSource?: () => void
   show: (dialog: 'cancel' | 'help' | 'decline' | 'stop') => void
   finish: () => void
   clearError: () => void
 }
-export function Trip({ active, mode, tr, busy, show, finish, clearError, settings }: Props) {
+export function Trip({
+  active,
+  mode,
+  tr,
+  busy,
+  show,
+  finish,
+  clearError,
+  settings,
+  startAccuracy,
+  changeSource,
+}: Props) {
   const recording = tr.running || tr.frozen
   const final = active?.points.at(-1),
     last = tr.samples.at(-1)
@@ -70,7 +83,8 @@ export function Trip({ active, mode, tr, busy, show, finish, clearError, setting
             <p role="status">
               {last && !tr.message && (
                 <span className="fix-info">
-                  {tr.viaTelegram ? 'Telegram' : 'GPS'} · ±{Math.ceil(last.accuracy)} м ·{' '}
+                  {tr.viaTelegram ? 'Telegram' : 'GPS'} · {accuracyText(last.accuracy)} ·{' '}
+                  {!precise(last.accuracy) && 'Примерная запись. '}
                 </span>
               )}
               {tr.message ||
@@ -79,7 +93,7 @@ export function Trip({ active, mode, tr, busy, show, finish, clearError, setting
                   : 'Держи страницу открытой во время записи.')}
             </p>
           )}
-          <button className="primary" disabled={busy} onClick={finish}>
+          <button className="primary" disabled={busy || (mode === 'gps' && !last)} onClick={finish}>
             <Flag />
             {tr.frozen ? 'Повторить отправку' : mode === 'demo' ? 'Сразу к финишу' : 'Финишировать'}
           </button>
@@ -97,6 +111,19 @@ export function Trip({ active, mode, tr, busy, show, finish, clearError, setting
             <Energy meters={active.plan.meters} settings={settings} label="По улицам" />
           ) : (
             <p role="alert">Путь по улицам не найден. Проверь доступ к финишу на месте.</p>
+          )}
+          {mode === 'gps' && (changeSource || startAccuracy !== undefined) && (
+            <div className="start-hint source-choice">
+              <span>
+                {tr.viaTelegram ? 'GPS Telegram' : 'GPS браузера'}
+                {startAccuracy !== undefined && ' · ' + accuracyText(startAccuracy)}
+              </span>
+              {changeSource && (
+                <button onClick={changeSource} disabled={busy}>
+                  Сменить GPS
+                </button>
+              )}
+            </div>
           )}
           <button
             className="primary"

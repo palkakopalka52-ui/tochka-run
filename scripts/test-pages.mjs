@@ -171,17 +171,39 @@ try {
     window.denied = false
     window.fakeFix.horizontal_accuracy = null
   })
+  const calls = () =>
+    page.evaluate(() => window.bridge.filter((n) => n === 'web_app_request_location').length)
+  await page.clock.install()
   await ask()
-  await page
-    .getByRole('alert')
-    .filter({ hasText: /Низкая точность/ })
-    .waitFor()
-  await page.evaluate(() => {
-    window.fakeFix.horizontal_accuracy = 4
-  })
+  await page.getByText(/Точность неизвестна.*Уточняем/).waitFor()
+  await click('Закрыть')
+  const cancelled = await calls()
+  await page.clock.fastForward(8000)
+  assert.equal(await calls(), cancelled)
+  await click('Включить GPS')
+  const accuracy = (value) =>
+    page.evaluate((n) => {
+      window.fakeFix.horizontal_accuracy = n
+    }, value)
+  await accuracy(800)
   await ask()
+  await page.getByText(/±800 м.*Уточняем/).waitFor()
+  await page.clock.fastForward(6700)
+  await page.getByText(/±800 м.*100 м/).waitFor()
+  assert.equal((await read()).gps.active, null)
+  assert.equal(await page.getByRole('button', { name: 'Получить точку' }).count(), 0)
+  await page.getByRole('button', { name: 'Уточнить старт', exact: true }).waitFor()
+  await click('Другой GPS')
+  await accuracy(80)
+  await ask()
+  await page.getByText(/±80 м.*Уточняем/).waitFor()
+  await accuracy(4)
+  await page.clock.fastForward(1600)
   await page.getByRole('dialog').waitFor({ state: 'hidden' })
+  assert.match(await page.locator('.mode-btn').innerText(), /±4 м/)
+  const fresh = await calls()
   await click('Получить точку')
+  assert.equal(await calls(), fresh)
   await page.locator('.walk-line').waitFor()
   const { gps, demo } = await read()
   assert.equal(gps.name, 'Лиса')
@@ -197,7 +219,6 @@ try {
   await ready()
   assert.deepEqual((await read()).gps.active, gps.active)
   assert.deepEqual(await page.evaluate(() => window.bridge), ['web_app_ready', 'web_app_expand'])
-  await page.clock.install()
   await click('Начать пробежку')
   await page.getByText(/Держи страницу открытой/).waitFor()
   await click('Финишировать')
@@ -206,29 +227,30 @@ try {
     .filter({ hasText: /мало измерений/ })
     .waitFor()
   assert.equal((await read()).gps.houses.length, 0)
-  const calls = () =>
-    page.evaluate(() => window.bridge.filter((n) => n === 'web_app_request_location').length)
   const before = await calls()
   await page.evaluate(() => window.Telegram.WebView.receiveEvent('deactivated', {}))
   await page.clock.fastForward(6500)
   assert.equal(await calls(), before)
   await page.evaluate(() => window.Telegram.WebView.receiveEvent('activated', {}))
   // Advance controlled device readings, keeping the real tracker, timer, route and validator.
-  const goal = points[0]
-  const steps = Math.ceil(radius / 21)
-  for (let i = 1; i <= steps; i++) {
-    await page.evaluate(
-      ([lat, lon]) => {
-        Object.assign(window.fakeFix, { latitude: lat, longitude: lon })
-      },
-      [
-        start.lat + ((goal.lat - start.lat) * i) / steps,
-        start.lon + ((goal.lon - start.lon) * i) / steps,
-      ],
-    )
-    await page.clock.fastForward(3100)
+  async function move({ start, points, radius }) {
+    const goal = points[0]
+    const steps = Math.ceil(radius / 21)
+    for (let i = 1; i <= steps; i++) {
+      await page.evaluate(
+        ([lat, lon]) => {
+          Object.assign(window.fakeFix, { latitude: lat, longitude: lon })
+        },
+        [
+          start.lat + ((goal.lat - start.lat) * i) / steps,
+          start.lon + ((goal.lon - start.lon) * i) / steps,
+        ],
+      )
+      await page.clock.fastForward(3100)
+    }
+    await page.getByText(/Ты у цели/).waitFor()
   }
-  await page.getByText(/Ты у цели/).waitFor()
+  await move(gps.active)
   await noDemo()
   await click('Финишировать')
   await page.getByRole('dialog').filter({ hasText: 'Финиш!' }).waitFor()
@@ -243,6 +265,33 @@ try {
   await page.clock.fastForward(10000)
   assert.equal(await calls(), after)
   await click('К карте')
+  // The host can keep returning a location without horizontal_accuracy.
+  await page.evaluate(({ lat, lon }) => {
+    Object.assign(window.fakeFix, { latitude: lat, longitude: lon, horizontal_accuracy: null })
+  }, start)
+  await click('Определить старт')
+  await page.getByText(/Точность неизвестна.*Уточняем/).waitFor()
+  const firstTry = await calls()
+  await page.clock.fastForward(1600)
+  assert((await calls()) > firstTry)
+  await page.clock.fastForward(5100)
+  await page.getByText(/Точность неизвестна.*Проверь старт/).waitFor()
+  await click('Получить точку')
+  await page.locator('.walk-line').waitFor()
+  const unranked = (await read()).gps.active
+  await click('Начать пробежку')
+  await page.getByText(/Точность неизвестна.*Примерная запись/).waitFor()
+  assert.doesNotMatch(await page.locator('body').innerText(), /±0 м/)
+  await accuracy(80)
+  await move(unranked)
+  await click('Финишировать')
+  await page.getByRole('dialog').filter({ hasText: 'Расстояние примерное' }).waitFor()
+  const approximate = (await read()).gps
+  assert.equal(approximate.history[0].precision, 'approximate')
+  assert(Math.abs(approximate.history[0].meters - unranked.radius) <= 50)
+  assert.equal(approximate.houses.length, 2)
+  assert.doesNotMatch(JSON.stringify(approximate), /"(start|points|plan|path|lat|lon|samples)"/)
+  await click('К карте')
   await click('Профиль')
   await click('Удалить профиль')
   await click('Удалить данные')
@@ -253,7 +302,7 @@ try {
   assert.equal((await read()).gps.name, 'Бегун')
   // Check upgrading existing progress and explicit browser GPS with no native bridge.
   const web = await browser.newPage({
-    geolocation: { latitude: 47.227394, longitude: 39.749168, accuracy: 4 },
+    geolocation: { latitude: 47.227394, longitude: 39.749168, accuracy: 87 },
     permissions: ['geolocation'],
   })
   web.setDefaultTimeout(15000)
@@ -295,6 +344,10 @@ try {
   assert.deepEqual(upgraded.demo, demo)
   await press('Включить GPS')
   await web.getByRole('button', { name: /Моё местоположение/ }).click()
+  await web.getByText(/±87 м.*Уточняем/).waitFor()
+  await web.context().setGeolocation({ latitude: 47.227394, longitude: 39.749168, accuracy: 5 })
+  await web.getByRole('dialog').waitFor({ state: 'hidden' })
+  assert.match(await web.locator('.mode-btn').innerText(), /±5 м/)
   await press('Получить точку')
   await web.locator('.walk-line').waitFor()
   await press('Начать пробежку')
@@ -308,6 +361,50 @@ try {
   assert.equal(declined.history[0].status, 'declined')
   assert.equal(declined.active, null)
   assert.doesNotMatch(JSON.stringify(declined), /"(start|points|plan|path|lat|lon|samples)"/)
+  // A stationary browser may stop dispatching watch events on arrival.
+  await web.clock.install()
+  await web.context().setGeolocation({ latitude: 47.227394, longitude: 39.749168, accuracy: 75 })
+  await press('Определить старт')
+  await web.getByText(/±75 м.*Уточняем/).waitFor()
+  await web.clock.fastForward(6700)
+  await web.getByText(/±75 м.*Проверь старт/).waitFor()
+  await press('Получить точку')
+  await web.locator('.walk-line').waitFor()
+  const steps = await web.evaluate(() => {
+    const { start, points, radius } = JSON.parse(localStorage.getItem('tochka-run:local-v2')).gps.active
+    const count = Math.floor(radius / 65)
+    const position = (i) => ({
+      coords: {
+        latitude: start.lat + ((points[0].lat - start.lat) * i) / count,
+        longitude: start.lon + ((points[0].lon - start.lon) * i) / count,
+        accuracy: 75,
+      },
+      timestamp: Date.now(),
+    })
+    navigator.geolocation.watchPosition = (next) => {
+      window.moveToStep = (i) => next(position(i))
+      window.moveToStep(0)
+      return 3
+    }
+    window.confirmations = 0
+    navigator.geolocation.getCurrentPosition = (next, _error, options) => {
+      if (options.maximumAge === 0 && options.enableHighAccuracy) window.confirmations++
+      next(position(count))
+    }
+    return count
+  })
+  await press('Начать пробежку')
+  for (let i = 1; i <= steps; i++) {
+    await web.clock.fastForward(12000)
+    await web.evaluate((step) => window.moveToStep(step), i)
+  }
+  await web.getByText(/Подожди ещё один замер/).waitFor()
+  assert.equal(await web.evaluate(() => window.confirmations), 0)
+  await web.clock.fastForward(2700)
+  await web.getByText(/Ты у цели/).waitFor()
+  await press('Финишировать')
+  await web.getByRole('dialog').filter({ hasText: 'Расстояние примерное' }).waitFor()
+  assert.equal(await web.evaluate(() => window.confirmations), 1)
   await web.close()
   assert.deepEqual(errors, [])
   console.log(
@@ -315,7 +412,7 @@ try {
     url,
     name,
     planned,
-    '· Telegram WebView (имитация), профиль, каталог, отказ, два финиша без GPS, дом, текст маршрута, запрет и разрешение геолокации, GPS-финиш, сброс, перенос профиля и браузерный GPS',
+    '· Telegram WebView (имитация), профиль, каталог, отказ, два финиша без GPS, дом, текст маршрута, отмена и уточнение GPS, точный и примерный финиши, сброс, перенос профиля и браузерный GPS',
   )
 } finally {
   await browser.close()

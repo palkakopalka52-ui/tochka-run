@@ -1,4 +1,4 @@
-import { center, checkTrack, inArea, lengthFrom, monthKey } from '../shared.ts'
+import { center, checkTrack, inArea, lengthFrom, monthKey, precise } from '../shared.ts'
 import type { State, Point, WalkingRoute, Run, Leader, Mode, Sample } from '../shared.ts'
 import { candidates, checkPlot, kinds, noPath } from '../challenges.ts'
 
@@ -143,7 +143,7 @@ async function change(s: State, a: Input, mode: Mode) {
       const { meters, seconds } = !finished
         ? { meters: 0, seconds: 0 }
         : mode === 'gps'
-          ? checkTrack(active, a.samples, Date.now())
+          ? checkTrack(active, a.samples, Date.now(), 'local')
           : { meters: planned, seconds: Math.round(planned * 0.36) }
       s.history.unshift({
         id,
@@ -154,6 +154,9 @@ async function change(s: State, a: Input, mode: Mode) {
         meters,
         ended: Date.now(),
         seconds,
+        ...(finished && mode === 'gps' && a.samples.some((s) => !precise(s.accuracy))
+          ? { precision: 'approximate' }
+          : {}),
         status: finished ? 'done' : 'declined',
       })
       if (finished && level !== null) {

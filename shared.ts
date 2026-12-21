@@ -6,6 +6,7 @@ export type Run = { id: string; name: string; level: number | null; radius: numb
 export type WalkingRoute = { path: Point[]; meters: number; ends: number[]; stops: Point[] }
 export type Active = Run & { start: Point; points: Point[]; plan?: WalkingRoute | null }
 export type Result = Run & {
+  precision?: 'approximate' | 'standard'
   status: 'done' | 'declined'
   meters: number
   seconds: number
@@ -90,6 +91,17 @@ export class Problem extends Error {
 }
 
 export const maxAccuracy = 35
+export const localAccuracy = 100
+export type GpsPolicy = 'ranked' | 'local'
+export const precise = (accuracy: number) => accuracy > 0 && accuracy <= maxAccuracy
+// Zero means the source supplied no uncertainty. Only a local, unranked run
+// can use such a fix. Keep the original value for validation and display.
+export const usableAccuracy = (accuracy: number, policy: GpsPolicy) =>
+  precise(accuracy) ||
+  (policy === 'local' && Number.isFinite(accuracy) && accuracy >= 0 && accuracy <= localAccuracy)
+export const accuracyText = (accuracy: number) =>
+  accuracy > 0 ? '±' + Math.ceil(accuracy) + ' м' : 'Точность неизвестна'
+
 export const gapSeconds = 90
 export const targetRadius = 50
 
@@ -100,6 +112,7 @@ type Progress = {
   meters: number
   count: number
   next: number
+  nearSince?: number
   warning: string
 }
 
@@ -109,13 +122,36 @@ export function newTrack(): Progress {
 
 // One pass on the server and one step per fix in the browser. Skipped fixes
 // cannot move the last trusted position or mark a checkpoint as visited.
-export function measure(run: Active, track: Progress, s: Sample): Progress {
+export function measure(
+  run: Active,
+  track: Progress,
+  s: Sample,
+  policy: GpsPolicy = 'ranked',
+): Progress {
   const skip = (warning: string) => ({ ...track, warning })
-  if (!(s.accuracy > 0 && s.accuracy <= maxAccuracy))
-    return skip('Низкая точность GPS. Дождись более точного сигнала.')
+  if (!usableAccuracy(s.accuracy, policy))
+    return skip(
+      accuracyText(s.accuracy) +
+        '. Для записи нужна погрешность до ' +
+        (policy === 'local' ? localAccuracy : maxAccuracy) +
+        ' м. Ждём новый замер.',
+    )
   const prev = track.last
   if (!prev && distance(s, run.start) > targetRadius)
     return skip('Подойди к старту на 50 м, чтобы начать запись.')
+  // Two observations for an imprecise checkpoint. A single drift into the
+  // finish circle must not award a house, even on the local version.
+  let next = track.next
+  let nearSince: number | undefined
+  if (next < run.points.length && distance(s, run.points[next]) <= targetRadius) {
+    const since = track.nearSince
+    if (
+      precise(s.accuracy) ||
+      (since !== undefined && s.time - since >= 2000 && s.time - since <= 15000)
+    )
+      next++
+    else nearSince = since !== undefined && s.time - since <= 15000 ? since : s.time
+  }
   let meters = track.meters,
     anchor = track.anchor ?? s
   if (prev) {
@@ -130,28 +166,44 @@ export function measure(run: Active, track: Progress, s: Sample): Progress {
         )
       anchor = s
     } else {
-      if (jump > 10 * elapsed + prev.accuracy + s.accuracy)
+      const allowance = (p: Sample) => Math.min(p.accuracy || maxAccuracy, maxAccuracy)
+      if (jump > 10 * elapsed + allowance(prev) + allowance(s))
         return skip('Скачок GPS. Ждём следующего измерения.')
       const step = distance(anchor, s)
-      if (step >= Math.max(5, anchor.accuracy, s.accuracy)) {
+      // Include a short residual leg once on confirmation. Otherwise an
+      // uncertainty of 100 m can swallow the last part of the route.
+      const confirmed = next > track.next && (!precise(anchor.accuracy) || !precise(s.accuracy))
+      if (
+        confirmed ||
+        step >= Math.max(5, anchor.accuracy || targetRadius, s.accuracy || targetRadius)
+      ) {
         meters += step
         anchor = s
       }
     }
   }
-  let next = track.next
-  if (next < run.points.length && distance(s, run.points[next]) <= targetRadius) next++
-  return { first: track.first ?? s, last: s, anchor, count: track.count + 1, next, meters, warning: '' }
+  return {
+    first: track.first ?? s,
+    last: s,
+    anchor,
+    count: track.count + 1,
+    next,
+    nearSince,
+    meters,
+    warning: '',
+  }
 }
 
-export function checkTrack(run: Active, samples: Sample[], now: number) {
+export function checkTrack(run: Active, samples: Sample[], now: number, policy: GpsPolicy = 'ranked') {
   let progress = newTrack()
   for (const [i, s] of samples.entries()) {
     if (s.time < run.created - 10000 || s.time > now + 10000 || (i && s.time <= samples[i - 1].time))
       throw new Problem('Проверь время на устройстве.')
-    progress = measure(run, progress, s)
+    progress = measure(run, progress, s, policy)
   }
   const { first, last, meters, next, warning } = progress
+  if (progress.nearSince !== undefined)
+    throw new Problem('Останься у точки ещё на несколько секунд для повторного замера.')
   if (!first || !last || progress.count < 3)
     throw new Problem(warning || 'Слишком мало измерений GPS. Продолжи запись.')
   const seconds = (last.time - first.time) / 1000

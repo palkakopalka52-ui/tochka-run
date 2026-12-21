@@ -55,7 +55,7 @@ export function openMiniApp() {
     native = false
   }
 }
-export const isForeground = () => !document.hidden && !inactive
+export const isForeground = () => !globalThis.document?.hidden && !inactive
 export const telegramGPS = () => native
 export function openLocationSettings() {
   try {
@@ -107,6 +107,8 @@ export async function telegramFix(signal: AbortSignal): Promise<Sample> {
     Math.abs(lon) > 180
   )
     throw Error('Нет координат. Проверь GPS и повтори.')
-  const accuracy = fix.horizontal_accuracy
-  return { lat, lon, accuracy: typeof accuracy === 'number' ? accuracy : 0, time: Date.now() }
+  const accuracy = fix.horizontal_accuracy ?? 0
+  if (!Number.isFinite(accuracy) || accuracy < 0)
+    throw Error('Telegram вернул неверную погрешность GPS. Повтори запрос.')
+  return { lat, lon, accuracy, time: Date.now() }
 }

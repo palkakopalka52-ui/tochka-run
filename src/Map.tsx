@@ -14,7 +14,7 @@ import {
   Navigation,
 } from 'lucide-react'
 import { len } from './client.ts'
-import { center, limits, minimum, distance } from '../shared.ts'
+import { accuracyText, center, limits, minimum, distance, precise } from '../shared.ts'
 import type { Point, Sample, Active, Mode, WalkingRoute } from '../shared.ts'
 import { Art } from './Art.tsx'
 
@@ -181,6 +181,7 @@ type Props = {
   custom: boolean
   points: Point[]
   located: boolean
+  accuracy?: number
   mode: Mode
   plan?: WalkingRoute | null
   selected: boolean
@@ -211,6 +212,7 @@ export function RunMap({
   points,
   mode,
   located,
+  accuracy,
   samples,
   add,
   location,
@@ -409,6 +411,14 @@ export function RunMap({
         }).addTo(group),
       )
     }
+    if (accuracy && !precise(accuracy))
+      L.circle(p, {
+        radius: accuracy,
+        color: '#2678ee',
+        weight: 1.5,
+        fillOpacity: 0.16,
+        interactive: false,
+      }).addTo(group)
     L.circleMarker(p, {
       radius: 9,
       fillColor: '#ff5314',
@@ -421,7 +431,7 @@ export function RunMap({
     return () => {
       group.remove()
     }
-  }, [map, level, active, custom, points, start.lat, start.lon, size, plan])
+  }, [map, level, active, custom, points, start.lat, start.lon, size, plan, accuracy])
   useEffect(() => {
     if (!map) return
     const position = xy(
@@ -529,7 +539,9 @@ export function RunMap({
         </div>
       ) : (
         <button className="floating mode-btn" onClick={location}>
-          {mode === 'gps' && <i className={located ? mode : undefined} />}
+          {mode === 'gps' && (
+            <i className={located && (accuracy === undefined || precise(accuracy)) ? mode : undefined} />
+          )}
           {mode === 'demo' ? (
             <>
               <Navigation size={15} className="gps-invite" />
@@ -538,7 +550,14 @@ export function RunMap({
             </>
           ) : (
             <>
-              {located ? 'GPS' : 'Уточнить старт'} <ChevronDown size={15} />
+              {!located
+                ? 'Уточнить старт'
+                : accuracy === undefined
+                  ? 'GPS'
+                  : accuracy
+                    ? 'GPS ' + accuracyText(accuracy)
+                    : 'GPS · примерный старт'}{' '}
+              <ChevronDown size={15} />
             </>
           )}
         </button>
