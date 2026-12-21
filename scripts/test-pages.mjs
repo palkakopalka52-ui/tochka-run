@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { once } from 'node:events'
 import express from 'express'
-import { chromium } from 'playwright'
+import { chromium } from '@playwright/test'
 
 // Exercise the static bundle in a fresh browser, with no game API running behind it.
 const publicUrl = 'https://palkakopalka52-ui.github.io/tochka-run/'
@@ -56,6 +56,17 @@ try {
   assert.ok(!page.url().includes('test_payload'))
   await click('Получить точку')
   await page.locator('.walk-line').waitFor()
+  const firstGoal = await page.locator('.destination b').innerText()
+  await page.reload()
+  await ready()
+  await click('Отказаться от точки')
+  await click('Вернуться')
+  assert.equal(await page.locator('.destination b').innerText(), firstGoal)
+  await click('Отказаться от точки')
+  await click('Подтвердить отказ')
+  assert.equal(await page.locator('.stats .numbers span').last().locator('b').innerText(), '1')
+  await click('Получить точку')
+  await page.locator('.walk-line').waitFor()
   const name = await page.locator('.destination b').innerText()
   await page.reload()
   await ready()
@@ -74,12 +85,24 @@ try {
   await click('Свой маршрут')
   await page.locator('.map').tap({ position: { x: 68, y: 140 } })
   await page.locator('.walk-line').waitFor()
-  await page.getByLabel('Название маршрута').fill('Сквер')
+  const literal = '<script>'
+  await page.getByLabel('Название маршрута').fill(literal)
   await click('Сохранить маршрут')
+  await page.reload()
+  await ready()
+  await click('Свой маршрут')
+  await click(literal)
+  assert.equal(await page.locator('#root script').count(), 0)
   await click('Выбрать маршрут')
+  assert.equal(await page.locator('.destination b').innerText(), literal)
+  assert.equal(await page.locator('#root script').count(), 0)
   await click('Начать демозабег')
   await click('Сразу к финишу')
   await click('К карте')
+  await page.getByRole('link', { name: 'История' }).click()
+  await page.getByText(literal, { exact: true }).waitFor()
+  assert.equal(await page.locator('#root script').count(), 0)
+  await page.getByRole('link', { name: 'Пробежка' }).click()
   await click('Профиль')
   await click('Сбросить демо')
   await click('Удалить данные')
@@ -90,7 +113,7 @@ try {
     url,
     name,
     planned,
-    '· Telegram WebView (имитация), загрузка карты, выдача, два финиша, установка дома, сброс демо',
+    '· Telegram WebView (имитация), отказ, два финиша, установка дома, текст маршрута, сброс демо',
   )
 } finally {
   await browser.close()
