@@ -106,7 +106,7 @@ try {
   await click('Профиль')
   await click('Сбросить демо')
   await click('Удалить данные')
-  await page.waitForFunction(() => document.querySelector('.stats .numbers b')?.textContent === '3')
+  await page.waitForFunction(() => document.querySelector('.banner-info b')?.textContent === '3 из 10')
   assert.deepEqual(errors, [])
   console.log(
     'Проверено',

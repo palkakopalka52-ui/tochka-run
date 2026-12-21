@@ -9,7 +9,7 @@ const start = center,
 const now = Date.parse('2026-12-20T08:00Z')
 function setup() {
   const game = new Game(':memory:')
-  const id = game.newPlayer()
+  const id = game.newPlayer(undefined, now)
   return { game, id, act: (action: unknown) => game.act(id, 'demo', action, now) }
 }
 function track(run: Active) {
@@ -42,7 +42,9 @@ test('SC-002: повтор выдачи, отказ, конфликт исход
     old = act(draw).active!
   for (let i = 0; i < 100; i++) assert.deepEqual(act({ ...draw, level: 3 }).active, old)
   assert.equal(game.state(id, 'gps').active, null)
-  assert.throws(() => game.act(game.newPlayer(), 'demo', { type: 'decline', id: old.id }, now))
+  assert.throws(() =>
+    game.act(game.newPlayer(undefined, now), 'demo', { type: 'decline', id: old.id }, now),
+  )
   for (let i = 0; i < 2; i++) act({ type: 'decline', id: old.id })
   assert.equal(game.state(id, 'demo').history.filter((r) => r.status === 'declined').length, 1)
   assert.throws(() => act({ type: 'finish', id: old.id, samples: [] }))
@@ -137,7 +139,7 @@ test('SC-004: граница месяца, согласие, номинации 
 })
 test('Удаление отзывает сессию, убирает оба режима и результаты из рейтинга только у владельца', () => {
   const { game, id } = setup(),
-    other = game.newPlayer()
+    other = game.newPlayer(undefined, now)
   for (const mode of ['demo', 'gps'] as const) {
     game.act(id, mode, { type: 'save', name: 'Парк', points: [start] }, now)
     const active = game.act(id, mode, draw, now).active!
@@ -197,7 +199,7 @@ test('свой маршрут можно удалить, награды и за�
 
 test('Рейтинг разделяет километры и радиус, старый месяц закрывается по времени финиша', () => {
   const game = new Game(':memory:')
-  const owner = game.newPlayer()
+  const owner = game.newPlayer(undefined, now)
   const midnight = Date.parse('2026-12-31T21:00Z')
   game.act(owner, 'gps', { type: 'profile', visible: true, name: 'Тест' }, midnight - 6000000)
   const totals = []
@@ -217,8 +219,8 @@ test('Рейтинг разделяет километры и радиус, ст
 
 test('Десять GPS-финишей открывают виды без повторов, чужой дом и шаблон недоступны', () => {
   const game = new Game(':memory:'),
-    a = game.newPlayer(),
-    b = game.newPlayer()
+    a = game.newPlayer(undefined, now),
+    b = game.newPlayer(undefined, now)
   const route = game.act(
     a,
     'gps',
@@ -264,7 +266,8 @@ test('Демо начисляет длину по дорожкам, сохран
   const a = act(draw).active!
   assert.ok(a.plan && a.plan.path.length > 2)
   const state = act({ type: 'finish', id: a.id, samples: [] })
-  const result = state.history[0]
+  const result = state.history.find((r) => r.id === a.id)
+  assert.ok(result)
   assert.equal(result.radius, a.radius)
   assert.equal(result.meters, a.plan.meters)
   assert.equal(result.seconds, Math.round(result.meters * 0.36))

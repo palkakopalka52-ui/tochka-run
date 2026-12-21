@@ -137,7 +137,10 @@ test('Повтор финиша после потери ответа не выд
   await click(page, 'Повторить отправку')
   await click(page, 'К карте')
   await expect(page.locator('.banner-info b')).toHaveText('4 из 10')
-  await expect(page.locator('.stats .numbers span').first().locator('b')).toHaveText('4')
+  // The initial three example runs can fall in the previous month.
+  await page.getByRole('link', { name: 'История' }).click()
+  await click(page, 'Финиши')
+  await expect(page.locator('.list li')).toHaveCount(4)
 })
 
 test('Управление клавиатурой, отказ GPS и возврат в демо', async ({ page, context }) => {
