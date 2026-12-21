@@ -1,5 +1,5 @@
 import places from './data/places.json' with { type: 'json' }
-import { distance, limits, minimum, Problem } from './shared.ts'
+import { distance, houseNames, limits, minimum, Problem } from './shared.ts'
 import type { Point } from './shared.ts'
 import { openSlots } from './town.ts'
 import type { House } from './shared.ts'
@@ -23,6 +23,8 @@ export function checkPlot(houses: House[], id: string, slot: number | null) {
     throw new Problem('Этот участок пока закрыт. Поставь дом ближе к кварталу.')
 }
 export function kinds(houses: House[]) {
-  const left = Array.from({ length: 10 }, (_, i) => i).filter((i) => !houses.some((h) => h.kind === i))
-  return left.length ? left : Array.from({ length: 10 }, (_, i) => i)
+  const all = houseNames.map((_, i) => i)
+  const owned = new Set(houses.map((h) => h.kind))
+  const left = all.filter((i) => !owned.has(i))
+  return left.length ? left : all
 }

@@ -133,18 +133,101 @@
   color: #545f6a;
 }
 .city-grid .homes {
-  grid-template-columns: repeat(5, minmax(0, 1fr));
-  max-height: 300px;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  max-height: 550px;
   overflow: auto;
-  padding: 3px;
-  gap: 7px;
+  padding: 5px;
+  gap: 8px;
 }
 .city-grid .homes > * {
   min-width: 0;
   min-height: 44px;
+  aspect-ratio: 1;
+  padding: 2px 6px 6px;
+  background: #e7f5de;
+  border: 1px solid #c5e1be;
+}
+.city-grid .homes .selected {
+  background: #fff4ee;
+}
+.city-grid .catalog-item {
+  background: #f3f7fb;
+  border-color: #e5ebf1;
+}
+.city-grid .catalog-item svg {
+  color: #535f72;
+  padding: 2px;
+  stroke-width: 2.4px;
+}
+.city-grid .homes button:hover {
+  border-color: var(--accent);
+}
+.city-grid .homes .home {
+  flex: none;
+  max-height: 100%;
+  object-fit: contain;
 }
 .city-grid .collection {
   align-self: start;
+}
+.city-grid .collection h2 small {
+  letter-spacing: normal;
+  color: #545f6a;
+  font-weight: 650;
+  white-space: nowrap;
+}
+.city-grid .collection h2 {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+}
+.city-grid .home-detail {
+  padding: 0 8px;
+  overflow-wrap: anywhere;
+}
+.city-grid .home-detail .home {
+  flex: none;
+}
+.catalogue-scene {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  position: relative;
+  aspect-ratio: 140 / 88;
+  padding: 0 12px;
+}
+.catalogue-scene .postcard {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  z-index: -1;
+}
+.catalogue-scene button {
+  width: 44px;
+  height: 44px;
+  background: #fffffff2;
+  box-shadow: 0 2px 8px #11223024;
+  border-radius: 50%;
+}
+.catalogue-close {
+  position: absolute;
+  top: 12px;
+  right: 12px;
+}
+.catalogue-desc {
+  text-align: center;
+  padding: 19px 24px 24px;
+}
+.catalogue-desc h2 {
+  margin: 4px 0 8px;
+}
+.catalogue-desc p {
+  color: #545f6a;
+}
+@media (min-width: 480px) and (max-width: 760px) {
+  .city-grid .homes {
+    grid-template-columns: repeat(6, minmax(0, 1fr));
+  }
 }
 @media (max-width: 760px) {
   .town-frame .village {
@@ -188,12 +271,4 @@
 }
 .city-grid {
   scroll-margin-top: 10px;
-}
-@media (max-width: 760px) {
-  .city-grid .collection h2 {
-    order: -2;
-  }
-  .city-grid .homes {
-    order: -1;
-  }
 }

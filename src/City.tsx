@@ -1,12 +1,24 @@
 import { useLayoutEffect, useRef, useState } from 'react'
-import { Check, ChevronRight, Minus, Pause, Play, Plus, Scan, Warehouse } from 'lucide-react'
+import {
+  Check,
+  ChevronLeft,
+  ChevronRight,
+  LockKeyhole,
+  Minus,
+  Pause,
+  Play,
+  Plus,
+  Scan,
+  Warehouse,
+  X,
+} from 'lucide-react'
 import { openSlots } from '../town.ts'
 import { centre, sites, width, height, cityScene } from './townScene.ts'
 import './city.css'
 import { Art } from './Art.tsx'
 import { houseNames } from '../shared.ts'
 import type { State, House } from '../shared.ts'
-export function Banner({ homes, open, demo }: { homes: House[]; open: () => void; demo: boolean }) {
+export function Banner({ homes, open }: { homes: House[]; open: () => void }) {
   const count = new Set(homes.map((h) => h.kind)).size
   const placed = homes.filter((h) => h.slot !== null).sort((a, b) => a.slot! - b.slot!)
   return (
@@ -18,10 +30,13 @@ export function Banner({ homes, open, demo }: { homes: House[]; open: () => void
           Мой город <ChevronRight size={22} />
         </span>
         <span>
-          {demo ? 'Демо · Дома' : 'Открыто домов'} <b>{count} из 10</b>
+          Открыто домов{' '}
+          <b>
+            {count} из {houseNames.length}
+          </b>
         </span>
         <span className="progress">
-          <span style={{ width: count * 10 + '%' }} />
+          <span style={{ width: (100 * count) / houseNames.length + '%' }} />
         </span>
       </span>
     </button>
@@ -40,6 +55,8 @@ export function City({
 }) {
   const { houses } = state
   const container = useRef<HTMLDivElement>(null)
+  const [preview, setPreview] = useState<number | null>(null)
+  const unlocked = new Set(houses.map((h) => h.kind))
   const [choice, choose] = useState(select || houses.find((h) => h.slot === null)?.id || houses[0]?.id)
   const id = houses.some((h) => h.id === choice)
     ? choice
@@ -51,12 +68,22 @@ export function City({
       <TownMap houses={houses} selected={selected} choose={choose} busy={busy} place={place} />
       <section className="panel box collection">
         <h2>
-          Коллекция <small>{new Set(houses.map((h) => h.kind)).size} из 10 видов</small>
+          Коллекция{' '}
+          <small>
+            {unlocked.size} из {houseNames.length} видов
+          </small>
         </h2>
         {selected ? (
           <>
             <div className="home-detail">
-              <Art kind="home" index={selected.kind} />
+              <button
+                className="inspect-home"
+                aria-haspopup="dialog"
+                aria-label={'Рассмотреть дом · ' + houseNames[selected.kind]}
+                onClick={() => setPreview(selected.kind)}
+              >
+                <Art kind="home" index={selected.kind} />
+              </button>
               <div>
                 <h3>{houseNames[selected.kind]}</h3>
                 <span>
@@ -72,7 +99,7 @@ export function City({
             )}
           </>
         ) : (
-          <p>Добеги до первой случайной точки, чтобы получить дом.</p>
+          <p>Нажми на дом, чтобы рассмотреть его поближе.</p>
         )}
         <div className="homes" aria-label="Дома в коллекции" role="group">
           {houses.map((h) => (
@@ -105,15 +132,84 @@ export function City({
             </button>
           ))}
           {houseNames.map((name, i) =>
-            houses.some((h) => h.kind === i) ? null : (
-              <span key={name} title={name + ' пока закрыт'}>
+            unlocked.has(i) ? null : (
+              <button
+                key={name}
+                className="catalog-item"
+                title={name}
+                aria-label={'Посмотреть ' + name + ' · ещё не открыто'}
+                aria-haspopup="dialog"
+                onClick={() => setPreview(i)}
+              >
                 <Art kind="home" index={i} />
-              </span>
+                <LockKeyhole size={15} />
+              </button>
             ),
           )}
         </div>
       </section>
+      {preview !== null && (
+        <Catalogue initial={preview} unlocked={unlocked} close={() => setPreview(null)} />
+      )}
     </div>
+  )
+}
+
+function Catalogue({
+  initial,
+  unlocked,
+  close,
+}: {
+  initial: number
+  unlocked: Set<number>
+  close: () => void
+}) {
+  const [index, setIndex] = useState(initial)
+  const ref = useRef<HTMLDialogElement>(null)
+  const advance = (delta: number) => setIndex((i) => (i + houseNames.length + delta) % houseNames.length)
+  useLayoutEffect(() => {
+    const dialog = ref.current!
+    dialog.showModal()
+    return () => dialog.close()
+  }, [])
+  return (
+    <dialog
+      className="catalogue"
+      ref={ref}
+      aria-labelledby="catalogue-title"
+      onCancel={close}
+      onClick={(e) => {
+        if (e.target === ref.current) close()
+      }}
+      onKeyDown={(e) => {
+        if (e.key === 'ArrowRight') advance(1)
+        if (e.key === 'ArrowLeft') advance(-1)
+      }}
+    >
+      <div className="catalogue-scene">
+        <Art kind="postcard" index={index} />
+        <button className="catalogue-close" aria-label="Закрыть" onClick={close}>
+          <X size={20} />
+        </button>
+        <button aria-label="Предыдущий дом" onClick={() => advance(-1)}>
+          <ChevronLeft />
+        </button>
+        <button aria-label="Следующий дом" onClick={() => advance(1)}>
+          <ChevronRight />
+        </button>
+      </div>
+      <div className="catalogue-desc" aria-live="polite">
+        <small>
+          {index + 1} из {houseNames.length}
+        </small>
+        <h2 id="catalogue-title">{houseNames[index]}</h2>
+        <p>
+          {unlocked.has(index)
+            ? 'Уже есть в твоей коллекции.'
+            : 'За каждую пробежку до случайной точки ты получишь один из закрытых домов.'}
+        </p>
+      </div>
+    </dialog>
   )
 }
 

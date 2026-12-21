@@ -90,31 +90,6 @@ export class Game {
   }
   newPlayer(key: string = randomUUID(), now = Date.now()) {
     this.db.prepare('INSERT INTO players(id,lastSeen) VALUES (?,?)').run(key, now)
-    // A distinct demo history lets a new user try moving existing houses.
-    const ago = now - 3 * 86400000
-    for (let i = 0; i < 3; i++) {
-      const run = randomUUID(),
-        meters = [3250, 5120, 1880][i],
-        end = ago + i * 86400000
-      this.db
-        .prepare(
-          "INSERT INTO runs(id,owner,mode,level,name,radius,created,status,ended,meters,seconds) VALUES (?,?,'demo',?,?,?,?,'done',?,?,?)",
-        )
-        .run(
-          run,
-          key,
-          [1, 2, 0][i],
-          ['Театральная площадь', 'Парк Островского', 'Парк Строителей'][i],
-          meters - 300,
-          end - meters * 360,
-          end,
-          meters,
-          Math.round(meters * 0.36),
-        )
-      this.db
-        .prepare("INSERT INTO homes VALUES (?,?,'demo',?,?,?)")
-        .run(randomUUID(), key, run, i, [5, 6, 9][i])
-    }
     return key
   }
   exists(owner: string) {

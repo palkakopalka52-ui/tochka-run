@@ -40,7 +40,7 @@ test('Название маршрута <script> остаётся букваль
   await button(page, 'Выбрать маршрут').click()
   await expect(page.locator('.destination b')).toHaveText(literal)
   await expect(page.locator('#root script')).toHaveCount(0)
-  await button(page, 'Начать демозабег').click()
+  await button(page, 'Начать симуляцию').click()
   await button(page, 'Сразу к финишу').click()
   await button(page, 'К карте').click()
   await page.getByRole('link', { name: 'История' }).click()
@@ -68,6 +68,10 @@ test('У тестовых гостей A и B раздельные профил�
       await guest.goto('/')
       await expect(guest.getByRole('button', { name: 'Профиль' })).toContainText(name)
     }
+    await button(a, 'Получить точку').click()
+    await button(a, 'Начать симуляцию').click()
+    await button(a, 'Сразу к финишу').click()
+    await button(a, 'К карте').click()
     const routeName = 'Личный маршрут А'
     await saveRoute(a, routeName)
     await button(a, 'Выбрать маршрут').click()

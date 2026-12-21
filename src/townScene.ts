@@ -1,4 +1,6 @@
-import { box, house, oval, random, tree } from './Art.tsx'
+import { house, tree } from './Art.tsx'
+import { box, oval, random } from './pixel.ts'
+import { pedestrian, cyclist } from './residents.ts'
 import { plots, openSlots } from '../town.ts'
 import type { House } from '../shared.ts'
 
@@ -62,6 +64,20 @@ function circuits(edges: Road[]) {
   return routes
 }
 
+// Offset the footpath from the clockwise traffic loop at each intersection.
+function pavement(loop: Spot[]) {
+  return loop.map((p, i) => {
+    const before = loop[(i + loop.length - 1) % loop.length]
+    const after = loop[(i + 1) % loop.length]
+    const u = after.y - before.y,
+      v = before.x - after.x
+    return {
+      x: p.x + Math.sign(u) * (v === 0 ? 12 : 3),
+      y: p.y + Math.sign(v) * (u === 0 ? 6 : 5),
+    }
+  })
+}
+
 function layer() {
   const canvas = document.createElement('canvas')
   canvas.width = width
@@ -100,13 +116,26 @@ function bank(available: number[]) {
     const p = sites[id]
     for (let d = -107; d <= 107; d++) {
       const x = p.x + d
-      edge[x] = Math.max(edge[x], p.y + 39 - Math.abs(d) * 0.46)
+      edge[x] = Math.max(edge[x], p.y + 55 - Math.abs(d) * 0.46)
     }
   }
   return edge.map((y) => Math.round(y))
 }
 
-function park(c: C, available: number[], shore: number[]) {
+// Leave space above the northernmost rooftops as neighbourhoods expand.
+function trail(available: number[]) {
+  const y = Array.from(
+    { length: width },
+    (_, x) => centre.y - 78 + 11 * Math.sin(Math.max(0, Math.abs(x - centre.x) - 17) / 36),
+  )
+  for (const id of available) {
+    const p = sites[id]
+    for (let i = -85; i <= 85; i++) y[p.x + i] = Math.min(y[p.x + i], p.y - 51 + Math.abs(i) * 0.46)
+  }
+  return y.map(Math.round)
+}
+
+function park(c: C, available: number[], shore: number[], track: number[]) {
   const rng = random(790)
   const rand = (n: number) => Math.floor(rng() * n)
   box(c, 0, 0, width, height, '#9bce51')
@@ -154,7 +183,8 @@ function park(c: C, available: number[], shore: number[]) {
     for (let x = 5; x < width; x += 10) {
       const u = x + rand(10) - 5,
         v = y + rand(8)
-      if (v > shore[u] - 2 && v < shore[u] + 63) continue
+      if (v > shore[u] - 29 && v < shore[u] + 63) continue
+      if (v > track[u] - 8 && v < track[u] + 25) continue
       if (rng() > 0.48 + 0.25 * Math.sin(u / 24 + v / 61) + 0.14 * Math.sin(v / 19)) continue
       if (
         available.some((id) => {
@@ -196,6 +226,43 @@ function park(c: C, available: number[], shore: number[]) {
         box(c, p.x + u, p.y + v, 2, 1, rand(2) ? '#a6ce4b' : '#c6e873')
     }
   }
+  for (const [x, y] of track.entries()) {
+    box(c, x, y - 6, 1, 13, '#85aa44')
+    box(c, x, y - 5, 1, 11, '#cc8e44')
+    box(c, x, y - 4, 1, 9, '#ffdb8d')
+    if (x % 4 === 0) box(c, x, y - 3 + rand(6), 2, 1, '#eebe70')
+  }
+  // Chequered finish banner and pennants at the park's running trail.
+  const finish = centre.x
+  for (let i = -16; i <= 16; i++) {
+    const x = finish + i,
+      y = track[x]
+    if (Math.abs(i) < 3) {
+      for (let j = 0; j < 5; j++)
+        box(c, x, y - 5 + 2 * j, 1, 2, (Math.floor(i / 2) + j) % 2 ? '#fefadc' : '#403a54')
+    }
+    if (Math.abs(i) === 15) {
+      box(c, x - 1, y - 29, 3, 23, '#503747')
+      box(c, x - 1, y - 29, 1, 23, '#fff7dd')
+    }
+    box(c, x, y - 29, 1, 9, '#a53634')
+    box(c, x, y - 29, 1, 7, '#ff592f')
+    if (i === -10 || i === 10)
+      for (let j = 0; j < 3; j++) {
+        for (let k = 0; k < 3; k++)
+          if ((j + k) % 2 === 0) box(c, x - 3 + 2 * j, y - 28 + 2 * k, 2, 2, '#fff6dc')
+      }
+    if (Math.abs(i) < 4) box(c, x, y - 27 + Math.floor(Math.abs(i) * 0.45), 1, 3, '#fff5b9')
+  }
+  for (const side of [-1, 1]) {
+    for (let k = 0; k < 6; k++) {
+      const x = finish + side * (28 + 9 * k),
+        y = track[x] - 12
+      box(c, x, y - 4, 1, 10, '#785442')
+      for (let j = 0; j < 4; j++) box(c, x + 1, y - 4 + j, 6 - j, 1, k % 2 ? '#ff673b' : '#fed840')
+    }
+  }
+  promenade(c, shore)
   // Wooden jetty with mooring posts.
   const x = centre.x + 98,
     y = shore[x]
@@ -209,6 +276,64 @@ function park(c: C, available: number[], shore: number[]) {
       box(c, x + u, y + v - 3, 3, 7, '#88442c')
       box(c, x + u, y + v - 4, 3, 2, '#ffd595')
     }
+}
+
+// Two-way cycle track and footpath follow the same bank as the river.
+function promenade(c: C, shore: number[]) {
+  for (const [x, y] of shore.entries()) {
+    box(c, x, y - 27, 1, 25, '#598f49')
+    box(c, x, y - 26, 1, 23, '#fff5ce')
+    box(c, x, y - 25, 1, 12, '#dc664a')
+    box(c, x, y - 24, 1, 10, '#ee7954')
+    if (x % 9 < 5) box(c, x, y - 20, 1, 1, '#ffeaca')
+    box(c, x, y - 11, 1, 8, '#e5af78')
+    box(c, x, y - 10, 1, 6, '#ffd991')
+    if (x % 5 === 0) box(c, x, y - 9, 1, 4, '#f4c37e')
+  }
+  for (let x = 14; x < width - 14; x += 78) {
+    for (const direction of [-1, 1]) {
+      for (let i = 0; i < 3; i++) {
+        const u = x - direction * i
+        const y = shore[u] - 19 + 3 * direction
+        box(c, u, y - i, 1, 1, '#fff6dc')
+        box(c, u, y + i, 1, 1, '#fff6dc')
+      }
+    }
+    const y = shore[x] - 27
+    // Alternate benches and blue cycle signs.
+    if (x % 156 === 14) {
+      for (const u of [-5, 4]) box(c, x + u, y - 6, 2, 7, '#523d43')
+      for (const v of [-6, -3]) {
+        box(c, x - 7, y + v, 14, 3, '#9b4c35')
+        box(c, x - 7, y + v, 14, 1, '#ffb45c')
+      }
+    } else {
+      box(c, x - 1, y - 12, 2, 13, '#45495d')
+      oval(c, x, y - 14, 7, 7, '#fff9de')
+      oval(c, x, y - 14, 6, 6, '#1679b1')
+      for (const u of [-3, 3]) {
+        oval(c, x + u, y - 13, 2, 2, '#fff')
+        oval(c, x + u, y - 13, 1, 1, '#1679b1')
+      }
+      box(c, x - 3, y - 17, 6, 1, '#fff')
+      for (let i = 0; i < 4; i++) box(c, x - 1 + Math.floor(i / 2), y - 17 + i, 1, 1, '#fff')
+    }
+  }
+}
+
+function alongBank(c: C, shore: number[], t: number) {
+  for (const direction of [-1, 1]) {
+    for (let i = 0; i < 3; i++) {
+      const shift = (i * width) / 3 + (direction === 1 ? 83 : 240)
+      const x = Math.floor((shift + ((t * 21 * direction) % width) + width) % width)
+      cyclist(c, x, shore[x] - 19 + 3 * direction, direction, t * 8 + i, i + (direction === 1 ? 0 : 2))
+    }
+  }
+  for (let i = 0; i < 10; i++) {
+    const direction = i % 2 ? 1 : -1
+    const x = Math.floor(((i * width) / 10 + ((direction * t * 7) % width) + width) % width)
+    pedestrian(c, x, shore[x] - 7 + direction * 2, direction, t * 6 + i, i)
+  }
 }
 
 function roads(c: C, all: Road[], old: Set<string>, growth: number) {
@@ -358,7 +483,7 @@ function rotor(c: C, { x, y }: Spot, t: number) {
 
 function smoke(c: C, p: Spot, kind: number, t: number) {
   if (kind === 3) return rotor(c, p, t)
-  if (kind === 6 || kind === 9) return
+  if (kind === 6 || kind >= 9) return
   const y = p.y + 4 - ([2, 7].includes(kind) ? 35 : 27)
   for (let j = 0; j < 3; j++) {
     const age = (t * 0.33 + j / 3 + p.x * 0.03) % 1
@@ -433,16 +558,18 @@ export function cityScene(
   const occupied = buildings.map((h) => h.slot)
   const available = openSlots(occupied)
   const shore = bank([...occupied, ...available])
+  const track = trail([...occupied, ...available])
   const roadsNow = streets(occupied)
   const roadsThen = new Set(
     streets(previous.flatMap((h) => (h.slot === null ? [] : [h.slot]))).map((e) => e.id),
   )
   const recent = buildings.find((h) => previous.some((p) => p.id === h.id && p.slot !== h.slot))
   const loops = circuits(roadsNow)
+  const paths = loops.map(pavement)
   const scenery = layer(),
     front = layer(),
     asphalt = layer()
-  park(scenery, [...occupied, ...available], shore)
+  park(scenery, [...occupied, ...available], shore, track)
   for (const i of available) {
     const border = corners(sites[i], 0.75)
     path(scenery, [...border, border[0]], '#6a9c39', 1.25, [3, 3])
@@ -463,6 +590,11 @@ export function cityScene(
     }
     c.drawImage(scenery.canvas, 0, 0)
     water(c, shore, time)
+    alongBank(c, shore, time)
+    for (let i = 0; i < 8; i++) {
+      const x = Math.floor((time * 16 + (i * width) / 8 + (i % 2) * 57) % width)
+      pedestrian(c, x, track[x] + (i % 2 ? 2 : -1), 1, time * 9 + i, i)
+    }
     c.drawImage(asphalt.canvas, 0, 0)
     if (growth === 1) {
       loops.forEach((loop, index) => {
@@ -479,6 +611,20 @@ export function cityScene(
             b.x > a.x ? 1 : -1,
             b.y > a.y,
             ['#ff553b', '#ffd441', '#55baff', '#fff7cc'][(index + i) % 4],
+          )
+        }
+        const path = paths[index]
+        for (let i = 0; i < path.length; i += 7) {
+          const n = (time * 0.16 + i) % path.length
+          const a = path[Math.floor(n)],
+            b = path[(Math.floor(n) + 1) % path.length]
+          pedestrian(
+            c,
+            a.x + (b.x - a.x) * (n % 1),
+            a.y + (b.y - a.y) * (n % 1),
+            b.x > a.x ? 1 : -1,
+            time * 6 + i,
+            index + i,
           )
         }
       })

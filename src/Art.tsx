@@ -2,23 +2,11 @@ import { useLayoutEffect, useRef } from 'react'
 import { houseNames } from '../shared.ts'
 import type { House } from '../shared.ts'
 
+import { box, oval, random } from './pixel.ts'
+import { landmark } from './landmarks.ts'
+import { pedestrian, cyclist } from './residents.ts'
+
 type C = CanvasRenderingContext2D
-export function box(c: C, x: number, y: number, w: number, h: number, color: string) {
-  c.fillStyle = color
-  c.fillRect(Math.floor(x), Math.floor(y), Math.ceil(w), Math.ceil(h))
-}
-export function oval(c: C, x: number, y: number, rx: number, ry: number, color: string) {
-  for (let dy = -ry; dy <= ry; dy++) {
-    const w = Math.round(Math.sqrt(1 - (dy * dy) / (ry * ry)) * rx)
-    box(c, x - w, y + dy, w * 2 + 1, 1, color)
-  }
-}
-export function random(seed: number) {
-  return () => {
-    seed = (seed * 16807) % 2147483647
-    return seed / 2147483647
-  }
-}
 function sprite(c: C, rows: string[], colors: Record<string, string>) {
   rows.forEach((s, y) =>
     [...s].forEach((ch, x) => {
@@ -138,6 +126,7 @@ const colors = [
   ['#5769c6', '#35336a', '#88b7f9', '#e4dfcd'],
 ]
 export function house(c: C, x: number, y: number, k: number, rotor = true) {
+  if (k >= colors.length) return landmark(c, x, y, k)
   const [roof, shade, trim, wall] = colors[k]
   const tall = [2, 3, 6, 7, 9].includes(k),
     h = tall ? 23 : 15
@@ -311,7 +300,62 @@ function scene(c: C, homes: House[]) {
       y = 73 + r() * (h - 74)
     if (y < 85 && r() > 0.7) f(x, y, 2, 2, r() > 0.5 ? '#fff5b0' : '#ffaf31')
   }
+  cyclist(c, 261, 95, 1, 0.6, 0)
+  pedestrian(c, 312, 93, -1, 1.5, 1)
+  pedestrian(c, 323, 94, -1, 4, 3)
 }
+
+function postcard(c: C, k: number) {
+  const rng = random(1024)
+  for (let y = 0; y < 60; y += 3) box(c, 0, y, 140, 3, 'hsl(199 95% ' + (70 + y * 0.43) + '%)')
+  for (const [x, y] of [
+    [15, 21],
+    [114, 12],
+    [44, 6],
+    [91, 35],
+  ]) {
+    oval(c, x, y, 14, 2, '#fffdf4')
+    oval(c, x - 4, y - 2, 5, 4, '#fffdf4')
+    oval(c, x + 3, y - 1, 4, 3, '#fffdf4')
+  }
+  for (let x = 0; x < 140; x += 4) {
+    const h = Math.floor(rng() * 12) + 7
+    box(c, x, 64 - h, 5, h, '#8dc1d8')
+    box(c, x + 1, 65 - h, 1, h - 2, '#b3dfea')
+  }
+  box(c, 0, 60, 140, 28, '#a8dc56')
+  for (let x = 0; x < 140; x += 6) tree(c, x, 61, Math.floor(rng() * 8) + 8, true)
+  for (let j = 0; j < 20; j++) {
+    box(c, 65 - Math.floor(j / 2), 68 + j, 11 + j, 1, '#e1ac67')
+    box(c, 66 - Math.floor(j / 2), 68 + j, 9 + j, 1, '#ffe19d')
+  }
+  for (let i = 0; i < 190; i++) {
+    const x = Math.floor(rng() * 140),
+      y = Math.floor(rng() * 25) + 63
+    if (Math.abs(x - 70) < 15) continue
+    box(c, x, y, 2, 1, i % 3 ? '#8dc649' : '#c8e66c')
+    if (i % 11 === 0) {
+      box(c, x, y - 1, 1, 2, '#389951')
+      box(c, x - 1, y - 2, 3, 1, i % 2 ? '#f47768' : '#fffdce')
+    }
+  }
+  for (const [x, y, s] of [
+    [20, 70, 19],
+    [38, 66, 12],
+    [119, 68, 17],
+    [105, 70, 11],
+    [4, 84, 21],
+    [134, 85, 22],
+  ])
+    tree(c, x, y, s, x % 2 === 1)
+  c.save()
+  c.translate(70, 71)
+  c.scale(1.5, 1.5)
+  house(c, 0, 0, k)
+  c.restore()
+  pedestrian(c, 79, 84, 1, 1.2, 0)
+}
+
 function runner(c: C) {
   sprite(
     c,
@@ -392,18 +436,29 @@ export function Art({
   index = 0,
   homes = [],
 }: {
-  kind?: 'icon' | 'banner' | 'home' | 'avatar' | 'runner'
+  kind?: 'icon' | 'banner' | 'home' | 'avatar' | 'runner' | 'postcard'
   index?: number
   homes?: House[]
 }) {
   const ref = useRef<HTMLCanvasElement>(null)
   const w =
-    kind === 'banner' ? 400 : kind === 'runner' ? 22 : kind === 'avatar' ? 16 : kind === 'home' ? 44 : 32
-  const h = kind === 'banner' ? 104 : kind === 'runner' ? 24 : kind === 'home' ? 44 : w
+    kind === 'postcard'
+      ? 140
+      : kind === 'banner'
+        ? 400
+        : kind === 'runner'
+          ? 22
+          : kind === 'avatar'
+            ? 16
+            : kind === 'home'
+              ? 44
+              : 32
+  const h = kind === 'postcard' ? 88 : kind === 'banner' ? 104 : kind === 'runner' ? 24 : w
   useLayoutEffect(() => {
     const c = ref.current!.getContext('2d')!
     c.clearRect(0, 0, w, h)
     if (kind === 'banner') scene(c, homes)
+    else if (kind === 'postcard') postcard(c, index)
     else if (kind === 'home') house(c, 22, 40, index)
     else if (kind === 'avatar') avatar(c)
     else if (kind === 'runner') runner(c)

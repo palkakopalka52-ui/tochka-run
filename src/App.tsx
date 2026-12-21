@@ -1,4 +1,5 @@
-import { openMiniApp } from './telegram.ts'
+import { Profile, Welcome } from './Guest.tsx'
+import { openMiniApp, openLocationSettings, telegramGPS } from './telegram.ts'
 import { useEffect, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
 import { createRoot } from 'react-dom/client'
@@ -54,6 +55,7 @@ function Dialog({ title, children, close }: { title: string; children: ReactNode
   useEffect(() => {
     const el = ref.current!
     el.showModal()
+    el.querySelector('h2')?.focus({ preventScroll: true })
     return () => el.close()
   }, [])
   return (
@@ -70,7 +72,9 @@ function Dialog({ title, children, close }: { title: string; children: ReactNode
     >
       <div className="dialog-inner">
         <div className="row">
-          <h2 id="modal-title">{title}</h2>
+          <h2 id="modal-title" tabIndex={-1}>
+            {title}
+          </h2>
           <button className="plain" aria-label="Закрыть" onClick={close}>
             <X />
           </button>
@@ -81,7 +85,11 @@ function Dialog({ title, children, close }: { title: string; children: ReactNode
   )
 }
 const paths = () => nav.find(([id]) => location.hash === '#' + id)?.[0] ?? 'run'
+const welcomeKey = 'tochka-run:intro-seen'
+const modeKey = staticDemo ? 'tochka-run:mode' : 'rq-mode'
 const titles = {
+  welcome: 'Добро пожаловать в Точку',
+  soon: 'Общий рейтинг',
   help: 'Как это работает',
   mode: 'Место старта',
   profile: 'Профиль',
@@ -95,9 +103,7 @@ const titles = {
 const noPoints: Point[] = []
 function App() {
   const [page, setPage] = useState(paths),
-    [mode, modeSet] = useState<Mode>(
-      !staticDemo && localStorage.getItem('rq-mode') === 'gps' ? 'gps' : 'demo',
-    )
+    [mode, modeSet] = useState<Mode>(localStorage.getItem(modeKey) === 'gps' ? 'gps' : 'demo')
   const [state, setState] = useState<State>(),
     [busy, setBusy] = useState(false),
     [error, setError] = useState(''),
@@ -117,11 +123,15 @@ function App() {
   const selectedRoute = state?.routes.find((r) => r.id === routeId)
   const waypoints = custom && !active ? (selectedRoute?.points ?? points) : noPoints
   const preview = useWalking(origin, mode === 'gps' && !gps ? noPoints : waypoints)
-  const tr = useTracker(active, mode)
+  const [viaTelegram, setViaTelegram] = useState(
+    () => telegramGPS() && localStorage.getItem('tochka-run:source') !== 'browser',
+  )
+  const tr = useTracker(active, mode, viaTelegram)
   const recording = tr.running || tr.frozen
   const lock = useRef(false)
   function close() {
     if (!lock.current) {
+      if (modal === 'welcome') localStorage.setItem(welcomeKey, '1')
       show(null)
       setError('')
     }
@@ -162,21 +172,24 @@ function App() {
       lock.current = false
     }
   }
-  function load(next: Mode, requestLocation = false) {
-    if (staticDemo && next !== 'demo') return
+  function load(next: Mode, requestLocation = false, native = viaTelegram) {
     return perform(async () => {
       const s = await api<State>('state?mode=' + next)
+      const fix = requestLocation && next === 'gps' && !s.active ? await locate(native) : undefined
+      if (requestLocation && telegramGPS()) {
+        localStorage.setItem('tochka-run:source', native ? 'telegram' : 'browser')
+        setViaTelegram(native)
+      }
       modeSet(next)
-      if (!staticDemo) localStorage.setItem('rq-mode', next)
+      localStorage.setItem(modeKey, next)
       setState(s)
-      show(null)
+      show(staticDemo && !localStorage.getItem(welcomeKey) ? 'welcome' : null)
       toggle(false)
       selectHome('')
       setPoints([])
-      position(undefined)
+      position(fix)
       selectRoute('')
       setTitle('')
-      if (requestLocation && next === 'gps' && !s.active) position(await locate())
     })
   }
   useEffect(() => {
@@ -185,15 +198,16 @@ function App() {
   async function action(input: object) {
     const s = await api<State>('action?mode=' + mode, input)
     setState(s)
+    if (active && !s.active && mode === 'gps') position(undefined)
     show(null)
     return s
   }
   function startJob(id?: string) {
     void perform(async () => {
-      const start = mode === 'gps' ? await locate() : center
+      const start = mode === 'gps' ? await locate(viaTelegram) : center
       if (mode === 'gps' && (!gps || distance(gps, start) > 100)) {
         position(start)
-        setError('Старт определён. Проверь своё положение на карте и подтверди выбор.')
+        if (gps) setError('Старт изменился. Проверь своё положение на карте и подтверди выбор.')
         return
       }
       if (mode === 'gps') position(start)
@@ -314,7 +328,7 @@ function App() {
           <div className="row page-title">
             <h1>{nav.find((n) => n[0] === page)?.[1]}</h1>
             <button className="secondary small" onClick={changeLocation}>
-              {mode === 'demo' ? 'Деморежим' : 'GPS'}
+              {mode === 'demo' ? 'Без GPS' : 'GPS'}
               <ChevronDown size={16} />
             </button>
           </div>
@@ -323,6 +337,7 @@ function App() {
           <div className="dashboard">
             <RunMap
               {...{ level, origin, active, mode, add }}
+              located={!!gps || !!active}
               points={waypoints}
               plan={active?.plan ?? preview?.plan}
               selected={!!selectedRoute}
@@ -415,7 +430,7 @@ function App() {
                       {mode === 'gps' && !gps && (
                         <button
                           className="secondary"
-                          onClick={() => perform(async () => position(await locate()))}
+                          onClick={() => perform(async () => position(await locate(viaTelegram)))}
                         >
                           <Navigation size={16} />
                           Определить старт
@@ -487,6 +502,7 @@ function App() {
                             perform(async () => {
                               const s = await action({
                                 type: 'save',
+                                start: origin,
                                 name: title,
                                 points: preview?.plan?.stops ?? points,
                               })
@@ -521,14 +537,13 @@ function App() {
             {!recording && (
               <>
                 <Banner
-                  demo={mode === 'demo'}
                   homes={state.houses}
                   open={() => {
                     selectHome('')
                     go('city')
                   }}
                 />
-                <Stats demo={mode === 'demo'} list={state.history} open={() => go('history')} />
+                <Stats list={state.history} open={() => go('history')} />
               </>
             )}
           </div>
@@ -544,7 +559,11 @@ function App() {
             }
           />
         ) : page === 'ranking' ? (
-          <Ranking state={state} mode={mode} profile={mode === 'demo' ? changeLocation : profile} />
+          <Ranking
+            state={state}
+            mode={mode}
+            profile={staticDemo ? () => show('soon') : mode === 'demo' ? changeLocation : profile}
+          />
         ) : (
           <HistoryPage state={state} mode={mode} />
         )}
@@ -552,118 +571,102 @@ function App() {
       {modal && (
         <Dialog title={titles[modal]} close={close}>
           {warning}
-          {staticDemo && (modal === 'mode' || modal === 'profile') && (
+          {modal === 'welcome' && <Welcome close={close} />}
+          {modal === 'soon' && (
             <>
               <p>
-                Это демоверсия для Ростова-на-Дону. Старт в центре города. Построй маршрут и попробуй
-                забег без GPS.
-              </p>
-              <p>
-                В этом браузере хранятся твои маршруты, дома и результаты. Общий рейтинг и синхронизация
-                между устройствами в демо отключены.
+                Эта функция скоро станет доступна. Пока здесь можно сравнить свои результаты по месяцам.
               </p>
               <button className="primary" onClick={close}>
                 Понятно
               </button>
-              {modal === 'profile' && (
-                <button className="textbtn danger" onClick={() => show('remove')}>
-                  Сбросить демо
-                </button>
-              )}
             </>
           )}
-          {!staticDemo && modal === 'mode' && (
+          {modal === 'mode' && (
             <>
               <p>
-                Игра пока работает в Ростове-на-Дону.{' '}
                 {recording
                   ? 'Останови запись, чтобы сменить режим.'
                   : 'У каждого режима свой город и история.'}
               </p>
-              <button className="mode-choice" disabled={recording || busy} onClick={() => load('demo')}>
-                <BookOpen />
-                <span>
-                  <b>Деморежим</b>
-                  <small>Старт в центре города, три примера забегов. Можно попробовать без GPS.</small>
-                </span>
-                {mode === 'demo' && <Check />}
-              </button>
               <button
                 className="mode-choice"
+                aria-pressed={mode === 'gps' && (!telegramGPS() || viaTelegram)}
                 disabled={recording || busy}
-                onClick={() => load('gps', true)}
+                onClick={() => load('gps', true, telegramGPS())}
               >
                 <Navigation />
                 <span>
                   <b>Моё местоположение</b>
                   <small>
-                    Запросить GPS и начать со своего места. Маршрут по улицам может оказаться длиннее
-                    радиуса.
+                    {busy
+                      ? 'Ищем сигнал GPS…'
+                      : telegramGPS()
+                        ? 'Получить координаты через Telegram. Для записи держи приложение открытым.'
+                        : 'Запросить GPS и начать со своего места в Ростове-на-Дону.'}
                   </small>
                 </span>
-                {mode === 'gps' && <Check />}
+                {mode === 'gps' && (!telegramGPS() || viaTelegram) && <Check />}
+              </button>
+              {telegramGPS() && (
+                <button
+                  className="mode-choice"
+                  aria-pressed={mode === 'gps' && !viaTelegram}
+                  disabled={recording || busy}
+                  onClick={() => load('gps', true, false)}
+                >
+                  <MapPinned />
+                  <span>
+                    <b>GPS встроенного браузера</b>
+                    <small>
+                      Попробуй, если Telegram показывает старую позицию. Потребуется отдельное
+                      разрешение.
+                    </small>
+                  </span>
+                  {mode === 'gps' && !viaTelegram && <Check />}
+                </button>
+              )}
+              {telegramGPS() && error && (
+                <button className="secondary" onClick={openLocationSettings}>
+                  Настройки геолокации Telegram
+                </button>
+              )}
+              <button
+                className="mode-choice"
+                aria-pressed={mode === 'demo'}
+                disabled={recording || busy}
+                onClick={() => load('demo')}
+              >
+                <BookOpen />
+                <span>
+                  <b>Без GPS</b>
+                  <small>Старт из центра Ростова. Симуляция пробежки занимает 30 секунд.</small>
+                </span>
+                {mode === 'demo' && <Check />}
               </button>
               <p className="hint">
-                Точный старт хранится до закрытия задания, максимум 90 дней. При финише сервер проверит
-                трек и сохранит только результат с названием места и временем. Собственные маршруты
-                хранятся до удаления.
+                {staticDemo
+                  ? 'Старт и путь хранятся на устройстве до финиша или отказа. Запись GPS остаётся в памяти открытой страницы. Сохранённые маршруты можно удалить в любой момент.'
+                  : 'Точный старт хранится до закрытия задания, максимум 90 дней. При финише сервер проверит трек и сохранит только результат с названием места и временем. Собственные маршруты хранятся до удаления.'}
               </p>
             </>
           )}
-          {!staticDemo && modal === 'profile' && (
-            <>
-              {mode === 'demo' ? (
-                <>
-                  <p>
-                    Ты в деморежиме. Результаты и дома здесь пробные. Чтобы записывать пробежки и менять
-                    псевдоним в рейтинге, перейди к GPS.
-                  </p>
-                  <button className="primary" onClick={changeLocation}>
-                    <Navigation />
-                    Перейти к GPS
-                  </button>
-                </>
-              ) : (
-                <form
-                  onSubmit={(e) => {
-                    e.preventDefault()
-                    const f = new FormData(e.currentTarget)
-                    perform(async () => {
-                      await action({ type: 'profile', name: f.get('name'), visible: f.has('visible') })
-                    })
-                  }}
-                >
-                  <label>
-                    Псевдоним
-                    <input name="name" defaultValue={state.name} maxLength={30} required />
-                  </label>
-                  <label className="consent">
-                    <input type="checkbox" name="visible" defaultChecked={state.visible} />
-                    Участвовать в рейтинге
-                  </label>
-                  <p>
-                    Другие участники увидят псевдоним и итоги GPS-забегов за все месяцы. Координаты и
-                    отказы останутся личными. Убери галочку, чтобы скрыть итоги.
-                  </p>
-                  <button disabled={busy} className="primary">
-                    Сохранить
-                  </button>
-                </form>
-              )}
-              <p className="hint">
-                Гостевой профиль привязан к этому браузеру и удаляется после 90 дней без активности. При
-                очистке cookie доступ к профилю потеряется.
-              </p>
-              <button className="textbtn danger" onClick={() => show('remove')}>
-                Удалить профиль
-              </button>
-            </>
+          {modal === 'profile' && (
+            <Profile
+              {...{ state, mode, busy, changeLocation }}
+              save={(name, visible) =>
+                perform(async () => {
+                  await action({ type: 'profile', name, visible })
+                })
+              }
+              remove={() => show('remove')}
+            />
           )}
           {modal === 'remove' && (
             <>
               <p>
                 {staticDemo
-                  ? 'Твои маршруты и прогресс исчезнут из этого браузера. Вернутся три стартовых дома и примеры забегов.'
+                  ? 'Псевдоним, маршруты, история и дома в обоих режимах исчезнут с этого устройства. Восстановить их не получится.'
                   : 'Все забеги, маршруты, результаты и дома в обоих режимах будут удалены без возможности восстановления.'}
               </p>
               <button
@@ -672,7 +675,8 @@ function App() {
                 onClick={() =>
                   perform(async () => {
                     await api('delete', {})
-                    if (!staticDemo) localStorage.removeItem('rq-mode')
+                    localStorage.removeItem(modeKey)
+                    localStorage.removeItem('tochka-run:source')
                     tr.stop()
                     location.replace(location.pathname)
                   })
@@ -770,7 +774,7 @@ function App() {
               </div>
               <Energy meters={finished.meters} settings={settings} />
               {mode === 'demo' ? (
-                <p>Демозабег. Время и путь условные.</p>
+                <p>Симуляция · время и расстояние расчётные.</p>
               ) : (
                 finished.level !== null && <p>Дальность точки по прямой — {len(finished.radius)}.</p>
               )}

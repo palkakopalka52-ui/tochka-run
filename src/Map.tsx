@@ -11,8 +11,9 @@ import {
   Maximize,
   Minimize,
   LocateFixed,
+  Navigation,
 } from 'lucide-react'
-import { staticDemo, len } from './client.ts'
+import { len } from './client.ts'
 import { center, limits, minimum, distance } from '../shared.ts'
 import type { Point, Sample, Active, Mode, WalkingRoute } from '../shared.ts'
 import { Art } from './Art.tsx'
@@ -179,6 +180,7 @@ type Props = {
   active: Active | null
   custom: boolean
   points: Point[]
+  located: boolean
   mode: Mode
   plan?: WalkingRoute | null
   selected: boolean
@@ -208,6 +210,7 @@ export function RunMap({
   custom,
   points,
   mode,
+  located,
   samples,
   add,
   location,
@@ -526,12 +529,16 @@ export function RunMap({
         </div>
       ) : (
         <button className="floating mode-btn" onClick={location}>
-          <i className={mode} />
+          {mode === 'gps' && <i className={located ? mode : undefined} />}
           {mode === 'demo' ? (
-            <>Демо {!staticDemo && <b>Включить GPS</b>}</>
+            <>
+              <Navigation size={15} className="gps-invite" />
+              Включить GPS
+              <ChevronDown size={14} />
+            </>
           ) : (
             <>
-              GPS <ChevronDown size={15} />
+              {located ? 'GPS' : 'Уточнить старт'} <ChevronDown size={15} />
             </>
           )}
         </button>

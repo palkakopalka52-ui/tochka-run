@@ -1859,3 +1859,83 @@ dialog::backdrop {
   background: repeating-linear-gradient(115deg, #f0f2f6, #f0f2f6 22px, #f6f7f9 23px, #f6f7f9 25px);
   pointer-events: none;
 }
+
+.welcome-strip {
+  position: relative;
+  overflow: hidden;
+  border-radius: 14px;
+  background: #c7ecff;
+}
+.welcome-strip .banner {
+  display: block;
+  position: static;
+  width: 100%;
+  height: auto;
+  transform: none;
+}
+.welcome-strip .runner {
+  position: absolute;
+  width: 11%;
+  height: auto;
+  left: 22%;
+  bottom: 8%;
+  animation: arrive 1.5s steps(18) both;
+}
+@keyframes arrive {
+  from {
+    transform: translateX(-280%);
+  }
+  to {
+    transform: translateX(0);
+  }
+}
+.guest-heading {
+  display: flex;
+  gap: 14px;
+  align-items: center;
+  overflow-wrap: anywhere;
+}
+.guest-heading > span {
+  flex: 0 0 58px;
+  height: 58px;
+  border-radius: 50%;
+  background: #ffe5cb;
+  overflow: hidden;
+  padding: 5px 4px 0;
+}
+.guest-heading h3 {
+  font-size: 20px;
+}
+.guest-heading small {
+  color: var(--muted);
+}
+.guest-totals {
+  margin: 3px 0;
+}
+.guest-totals b {
+  font-size: 24px;
+}
+.guest-mode {
+  padding: 12px 14px;
+}
+.guest-mode svg:last-child {
+  margin-left: auto;
+  color: var(--muted);
+}
+.mode-choice[aria-pressed='true'] {
+  border-color: #ffb799;
+  background: #fff6f1;
+}
+.mode-choice span {
+  flex: 1;
+}
+.mode-choice > svg {
+  flex-shrink: 0;
+}
+
+#modal-title:focus {
+  outline: none;
+}
+.mode-btn .gps-invite {
+  color: #b43e0b;
+}

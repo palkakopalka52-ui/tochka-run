@@ -68,6 +68,11 @@ export function Trip({ active, mode, tr, busy, show, finish, clearError, setting
           <Energy meters={tr.meters} settings={settings} />
           {mode === 'gps' && (
             <p role="status">
+              {last && !tr.message && (
+                <span className="fix-info">
+                  {tr.viaTelegram ? 'Telegram' : 'GPS'} · ±{Math.ceil(last.accuracy)} м ·{' '}
+                </span>
+              )}
               {tr.message ||
                 (remain <= 50
                   ? 'Ты у цели. Проверь, что все точки пройдены.'
@@ -78,7 +83,9 @@ export function Trip({ active, mode, tr, busy, show, finish, clearError, setting
             <Flag />
             {tr.frozen ? 'Повторить отправку' : mode === 'demo' ? 'Сразу к финишу' : 'Финишировать'}
           </button>
-          {mode === 'demo' && <p role="status">Демо за 30 секунд. На финише засчитаем весь маршрут.</p>}
+          {mode === 'demo' && (
+            <p role="status">Симуляция за 30 секунд. На финише засчитаем весь маршрут.</p>
+          )}
           <button className="secondary" onClick={() => show('stop')}>
             <Square size={16} /> Остановить запись
           </button>
@@ -100,7 +107,7 @@ export function Trip({ active, mode, tr, busy, show, finish, clearError, setting
             }}
           >
             <Play size={19} fill="currentColor" />
-            {mode === 'demo' ? 'Начать демозабег' : 'Начать пробежку'}
+            {mode === 'demo' ? 'Начать симуляцию' : 'Начать пробежку'}
           </button>
         </>
       )}
@@ -114,8 +121,8 @@ export function Trip({ active, mode, tr, busy, show, finish, clearError, setting
       {!recording && (
         <p className="trip-tip">
           {mode === 'demo'
-            ? 'Демо без GPS · 30 секунд · В одну сторону'
-            : 'Стартуй в пределах 50 м от отметки. Оставь экран включённым и вкладку открытой. При перезагрузке трек потеряется. Проверь переходы и доступ к дорожкам на месте.'}
+            ? 'Без GPS · 30 секунд · В одну сторону'
+            : 'Стартуй в пределах 50 м от отметки. Оставь «Точку» открытой, а экран включённым. При перезагрузке трек потеряется. Проверь переходы на месте.'}
         </p>
       )}
     </div>

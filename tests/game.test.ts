@@ -2,7 +2,16 @@ import { openSlots } from '../town.ts'
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { Game, choose, retentionMs } from '../server/game.ts'
-import { distance, limits, center, ranked, monthKey, checkTrack, minimum } from '../shared.ts'
+import {
+  houseNames,
+  distance,
+  limits,
+  center,
+  ranked,
+  monthKey,
+  checkTrack,
+  minimum,
+} from '../shared.ts'
 import type { Point, Active, Sample } from '../shared.ts'
 const start = center,
   draw = { type: 'draw', level: 0, start } as const
@@ -80,15 +89,15 @@ test('GPS, скачок, низкая точность, неподвижност
   const p: Point = { lat: 47.24, lon: 39.77 }
   assert.throws(() => checkTrack({ ...a, points: [p, ...a.points] }, samples, now + 3600000))
 })
-test('SC-003: первые десять домов уникальны, один участок на экземпляр', () => {
+test('SC-003: все виды домов открываются без повторов, один участок на экземпляр', () => {
   const { act, game, id } = setup()
-  for (let i = 0; i < 10; i++) {
+  for (let i = 0; i < houseNames.length; i++) {
     const a = act(draw).active!
     for (let j = 0; j < 2; j++) act({ type: 'finish', id: a.id, samples: [] })
   }
   const homes = game.state(id, 'demo').houses
-  assert.equal(new Set(homes.map((h) => h.kind)).size, 10)
-  assert.equal(homes.length, 13)
+  assert.equal(new Set(homes.map((h) => h.kind)).size, houseNames.length)
+  assert.equal(homes.length, houseNames.length)
   const p = { type: 'place', id: homes[0].id, slot: 10 }
   assert.throws(() => act({ ...p, slot: 63 }), /закрыт/)
   act(p)
@@ -174,7 +183,7 @@ test('90 суток бездействия удаляют профиль, акт
   assert.equal(game.exists(stale), false)
   assert.equal(game.state(live, 'gps').active, null)
   assert.deepEqual(game.state(live, 'gps').history, [])
-  assert.equal(game.state(live, 'demo').houses.length, 3)
+  assert.equal(game.state(live, 'demo').houses.length, 0)
   game.cleanup(expires + retentionMs - 1)
   assert.equal(game.exists(live), false)
 })
@@ -217,7 +226,7 @@ test('Рейтинг разделяет километры и радиус, ст
   assert.equal(game.ranks(owner, '2026-12').length, 0)
 })
 
-test('Десять GPS-финишей открывают виды без повторов, чужой дом и шаблон недоступны', () => {
+test('GPS-финиши открывают виды без повторов, чужой дом и шаблон недоступны', () => {
   const game = new Game(':memory:'),
     a = game.newPlayer(undefined, now),
     b = game.newPlayer(undefined, now)
@@ -229,7 +238,7 @@ test('Десять GPS-финишей открывают виды без пов�
   ).routes[0]
   assert.throws(() => game.act(b, 'gps', { type: 'custom', routeId: route.id, start }, now))
   assert.throws(() => game.act(b, 'gps', { type: 'remove', id: route.id }, now))
-  for (let i = 0; i < 13; i++) {
+  for (let i = 0; i < houseNames.length + 1; i++) {
     const t = now + i * 4000000
     const run = game.act(a, 'gps', draw, t).active!
     const completed = game.act(
@@ -238,10 +247,10 @@ test('Десять GPS-финишей открывают виды без пов�
       { type: 'finish', id: run.id, samples: track(run) },
       t + 3600000,
     )
-    assert.equal(new Set(completed.houses.map((h) => h.kind)).size, Math.min(i + 1, 10))
+    assert.equal(new Set(completed.houses.map((h) => h.kind)).size, Math.min(i + 1, houseNames.length))
     const id = completed.houses[0].id
     assert.throws(() => game.act(b, 'gps', { type: 'place', id, slot: 0 }, t + 3600000))
-    if (i < 12)
+    if (i < houseNames.length)
       game.act(
         a,
         'gps',
@@ -257,7 +266,7 @@ test('Десять GPS-финишей открывают виды без пов�
   const closed = game.db
     .prepare("SELECT start,points FROM runs WHERE mode='gps' AND status='done'")
     .all()
-  assert.equal(closed.length, 13)
+  assert.equal(closed.length, houseNames.length + 1)
   assert.ok(closed.every((r) => r.start === null && r.points === null))
 })
 

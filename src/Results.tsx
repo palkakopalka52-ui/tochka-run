@@ -9,7 +9,7 @@ const monthName = (key: string, short = false) =>
   new Date(key + '-01T12:00Z')
     .toLocaleDateString('ru-RU', { month: 'long', year: short ? undefined : 'numeric' })
     .replace(' г.', '')
-export function Stats({ list, open, demo }: { list: Result[]; open: () => void; demo: boolean }) {
+export function Stats({ list, open }: { list: Result[]; open: () => void }) {
   const month = monthKey(Date.now())
   const current = list.filter(
     (r) => monthKey(r.ended) === month && (r.status === 'done' || r.level !== null),
@@ -18,10 +18,7 @@ export function Stats({ list, open, demo }: { list: Result[]; open: () => void; 
   return (
     <button className="stats panel" onClick={open}>
       <span className="row">
-        <span className="h2">
-          За {monthName(month, true)}
-          {demo && <small>Демо</small>}
-        </span>
+        <span className="h2">За {monthName(month, true)}</span>
         <ChevronRight size={22} />
       </span>
       <span className="numbers">
@@ -48,7 +45,7 @@ export function Ranking({ profile, mode, state }: { profile: () => void; mode: M
     let active = true
     setRows(undefined)
     fail(false)
-    api<Leader[]>('rankings?month=' + key)
+    api<Leader[]>('rankings?month=' + key + '&mode=' + mode)
       .then((r) => {
         if (active) setRows(r)
       })
@@ -58,7 +55,7 @@ export function Ranking({ profile, mode, state }: { profile: () => void; mode: M
     return () => {
       active = false
     }
-  }, [key, state])
+  }, [key, state, mode])
   function shift(step: number) {
     const d = new Date(key + '-10T00:00Z')
     d.setUTCMonth(d.getUTCMonth() + step)
@@ -88,20 +85,20 @@ export function Ranking({ profile, mode, state }: { profile: () => void; mode: M
         {
           {
             best: 'Максимальное расстояние по прямой от старта до достигнутой точки.',
-            longest: 'Самый длинный забег по GPS от старта до финиша.',
+            longest: 'Самый длинный забег от старта до финиша.',
             runs: 'Количество завершённых забегов к случайным точкам.',
-            total: 'Сумма пройденных по GPS километров в завершённых случайных забегах.',
+            total: 'Сумма километров в завершённых случайных забегах.',
           }[metric]
         }{' '}
         {staticDemo
-          ? 'Здесь показан пример рейтинга с вымышленными соперниками. В зачёт демо идут только случайные точки.'
+          ? 'Здесь твои личные результаты по случайным точкам.'
           : 'В зачёте участвуют только GPS-забеги со случайной целью.'}
       </p>
       {rows?.length ? (
         <ol className="list">
           {ranked(rows, metric).map((r, i) => (
             <li key={i}>
-              <strong>{r.rank}</strong>
+              <strong>{staticDemo ? <Trophy aria-label="Личный результат" /> : r.rank}</strong>
               <b>
                 {r.name}
                 {r.me ? ' (ты)' : ''}
@@ -122,9 +119,9 @@ export function Ranking({ profile, mode, state }: { profile: () => void; mode: M
           </h2>
         </div>
       )}
-      {!staticDemo && (mode === 'demo' || !state.visible) && (
+      {(staticDemo || mode === 'demo' || !state.visible) && (
         <button className="secondary" onClick={profile}>
-          {mode === 'demo' ? 'Перейти к GPS' : 'Настроить участие'}
+          {staticDemo ? 'Общий рейтинг' : mode === 'demo' ? 'Перейти к GPS' : 'Настроить участие'}
         </button>
       )}
     </section>
@@ -146,7 +143,7 @@ export function HistoryPage({ state, mode }: { state: State; mode: Mode }) {
           ))}
         </div>
         <span className="hint">
-          {mode === 'demo' ? 'Демоданные, включая три примера забегов' : 'Личная история GPS-забегов'}
+          {mode === 'demo' ? 'История симуляций без GPS' : 'Личная история GPS-забегов'}
         </span>
       </div>
       <ul className="list">

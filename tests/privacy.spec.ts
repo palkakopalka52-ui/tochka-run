@@ -26,7 +26,7 @@ test('Гостевой профиль создаётся только явным
   expect((await request.storageState()).cookies).toContainEqual(
     expect.objectContaining({ name: 'rq', httpOnly: true, sameSite: 'Strict' }),
   )
-  expect((await created.json()).houses).toHaveLength(3)
+  expect((await created.json()).houses).toHaveLength(0)
 })
 
 test('Демо не меняет согласие, удалённая сессия теряет доступ к обоим режимам', async ({ request }) => {

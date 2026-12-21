@@ -22,17 +22,17 @@ test('Точка переживает перезагрузку, отказ по�
   await click(page, 'Подтвердить отказ')
   await expect(page.locator('.stats .numbers span').last().locator('b')).toHaveText('1')
   await click(page, 'Получить точку')
-  await click(page, 'Начать демозабег')
+  await click(page, 'Начать симуляцию')
   await click(page, 'Сразу к финишу')
   await click(page, 'Поставить дом')
-  await click(page, 'Свободный участок 1')
-  await expect(page.locator('.plot.built')).toHaveCount(4)
+  await click(page, 'Свободный участок 6')
+  await expect(page.locator('.plot.built')).toHaveCount(1)
   await page.reload()
-  await expect(page.locator('.plot.built')).toHaveCount(4)
+  await expect(page.locator('.plot.built')).toHaveCount(1)
   await click(page, 'Свободный участок 2')
   await expect(page.locator('.plot').nth(1)).toHaveClass(/built/)
   await click(page, 'Вернуть в коллекцию')
-  await expect(page.locator('.plot.built')).toHaveCount(3)
+  await expect(page.locator('.plot.built')).toHaveCount(0)
   await page.getByRole('link', { name: 'История' }).click()
   await click(page, 'Отказы')
   await expect(page.locator('.list li')).toHaveCount(1)
@@ -56,7 +56,7 @@ test('Свой маршрут от карты до истории', async ({ pag
   await click(page, 'Свой маршрут')
   await click(page, 'До сквера')
   await click(page, 'Выбрать маршрут')
-  await click(page, 'Начать демозабег')
+  await click(page, 'Начать симуляцию')
   await click(page, 'Сразу к финишу')
   await expect(page.getByText('Финиш!')).toBeVisible()
   await expect(page.getByText('Поставить дом')).toHaveCount(0)
@@ -71,11 +71,11 @@ test('Мобильная вёрстка, полный экран, демозаб
   await click(page, 'Приблизить')
   await click(page, 'Свернуть карту')
   await click(page, 'Получить точку')
-  await click(page, 'Начать демозабег')
+  await click(page, 'Начать симуляцию')
   await click(page, 'Сразу к финишу')
   await click(page, 'Поставить дом')
-  await click(page, 'Свободный участок 4')
-  await expect(page.locator('.plot.built')).toHaveCount(4)
+  await click(page, 'Свободный участок 7')
+  await expect(page.locator('.plot.built')).toHaveCount(1)
   for (const w of [360, 390, 430, 768, 1024, 1440]) {
     await page.setViewportSize({ width: w, height: 820 })
     for (const name of ['Мой город', 'Рейтинг', 'История', 'Пробежка']) {
@@ -89,7 +89,7 @@ test('Мобильная вёрстка, полный экран, демозаб
   await click(page, 'Профиль')
   await click(page, 'Удалить профиль')
   await click(page, 'Удалить данные')
-  await expect(page.locator('.banner-info b')).toHaveText('3 из 10')
+  await expect(page.locator('.banner-info b')).toHaveText('0 из 24')
 })
 test('GPS и приватность рейтинга с настоящим API и имитацией перемещения', async ({ page, context }) => {
   await context.grantPermissions(['geolocation'])
@@ -122,7 +122,7 @@ test('GPS и приватность рейтинга с настоящим API �
 test('Повтор финиша после потери ответа не выдаёт второй дом', async ({ page }) => {
   await init(page)
   await click(page, 'Получить точку')
-  await click(page, 'Начать демозабег')
+  await click(page, 'Начать симуляцию')
   await page.route(
     '**/api/action?mode=demo',
     async (route) => {
@@ -136,11 +136,10 @@ test('Повтор финиша после потери ответа не выд
   await expect(page.getByRole('alert')).toBeVisible()
   await click(page, 'Повторить отправку')
   await click(page, 'К карте')
-  await expect(page.locator('.banner-info b')).toHaveText('4 из 10')
-  // The initial three example runs can fall in the previous month.
+  await expect(page.locator('.banner-info b')).toHaveText('1 из 24')
   await page.getByRole('link', { name: 'История' }).click()
   await click(page, 'Финиши')
-  await expect(page.locator('.list li')).toHaveCount(4)
+  await expect(page.locator('.list li')).toHaveCount(1)
 })
 
 test('Управление клавиатурой, отказ GPS и возврат в демо', async ({ page, context }) => {
@@ -152,8 +151,7 @@ test('Управление клавиатурой, отказ GPS и возвр�
   await click(page, 'Ростов-на-Дону')
   await page.getByRole('button', { name: /Моё местоположение/ }).click()
   await expect(page.getByRole('alert')).toBeVisible()
-  await click(page, 'Ростов-на-Дону')
-  await page.getByRole('button', { name: /Деморежим/ }).click()
+  await page.getByRole('button', { name: /Без GPS.*Старт из центра/ }).click()
   await click(page, 'Свой маршрут')
   await page.locator('.map').focus()
   await page.keyboard.press('ArrowRight')
@@ -202,7 +200,7 @@ test('Путь по улицам, старт и быстрый финиш вид
     [390, 844],
     [430, 932],
   ]
-  for (const name of ['Начать демозабег', 'Сразу к финишу']) {
+  for (const name of ['Начать симуляцию', 'Сразу к финишу']) {
     for (const [width, height] of widths) {
       await page.setViewportSize({ width, height })
       const action = page.getByRole('button', { name })

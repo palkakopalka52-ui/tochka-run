@@ -1,8 +1,10 @@
-import { center, inArea, lengthFrom, monthKey } from '../shared.ts'
-import type { State, Point, WalkingRoute, Run, Leader } from '../shared.ts'
+import { center, checkTrack, inArea, lengthFrom, monthKey } from '../shared.ts'
+import type { State, Point, WalkingRoute, Run, Leader, Mode, Sample } from '../shared.ts'
 import { candidates, checkPlot, kinds, noPath } from '../challenges.ts'
 
-const key = 'tochka-run:demo-v1'
+const legacyKey = 'tochka-run:demo-v1'
+const key = 'tochka-run:local-v2'
+type Store = Record<Mode, State>
 const randomId = () => crypto.randomUUID()
 const pick = (n: number) => Math.floor(Math.random() * n)
 type Input = {
@@ -13,45 +15,39 @@ type Input = {
   slot: number | null
   level: number
   points: Point[]
+  start: Point
+  samples: Sample[]
 }
 function initial(): State {
-  const now = Date.now()
-  const history = [3250, 5120, 1880].map((meters, i) => {
-    const ended = now - (3 - i) * 86400000
-    return {
-      id: randomId(),
-      name: ['Театральная площадь', 'Парк Островского', 'Парк Строителей'][i],
-      level: [1, 2, 0][i],
-      radius: meters - 300,
-      created: ended - meters * 360,
-      ended,
-      status: 'done' as const,
-      meters,
-      seconds: Math.round(meters * 0.36),
-    }
-  })
-  const houses = history.map((r, i) => ({ id: randomId(), runId: r.id, kind: i, slot: [5, 6, 9][i] }))
-  return {
-    name: 'Бегун',
-    visible: false,
-    active: null,
-    routes: [],
-    history: history.reverse(),
-    houses: houses.reverse(),
+  return { name: 'Бегун', visible: false, active: null, routes: [], history: [], houses: [] }
+}
+function readStore(): Store {
+  const saved = localStorage.getItem(key)
+  if (saved) return JSON.parse(saved)
+  const legacy = localStorage.getItem(legacyKey)
+  const demo: State = legacy ? JSON.parse(legacy) : initial()
+  // Only migrate the original trio of generated examples. Keep user activity.
+  const examples = demo.history.slice(-3).reverse()
+  if (
+    examples.length === 3 &&
+    examples.every(
+      (r, i) =>
+        r.name === ['Театральная площадь', 'Парк Островского', 'Парк Строителей'][i] &&
+        r.meters === [3250, 5120, 1880][i] &&
+        r.ended - r.created === r.meters * 360 &&
+        demo.houses.some((h) => h.runId === r.id && h.kind === i),
+    )
+  ) {
+    demo.history = demo.history.slice(0, -3)
+    demo.houses = demo.houses.filter((h) => !examples.some((r) => r.id === h.runId))
   }
+  return { demo, gps: initial() }
 }
 function leaders(state: State, month: string) {
   const done = state.history.filter(
     (r) => r.status === 'done' && r.level !== null && monthKey(r.ended) === month,
   )
-  const rows: Leader[] =
-    month === monthKey(Date.now())
-      ? [
-          { name: 'Даша', me: false, best: 3780, longest: 5520, total: 24360, runs: 6 },
-          { name: 'Костя', me: false, best: 5760, longest: 7620, total: 21050, runs: 4 },
-          { name: 'Ника', me: false, best: 1930, longest: 2710, total: 16870, runs: 8 },
-        ]
-      : []
+  const rows: Leader[] = []
   if (done.length)
     rows.push({
       name: state.name,
@@ -65,7 +61,7 @@ function leaders(state: State, month: string) {
 }
 let worker: Worker | undefined
 let counter = 0
-function plan(points: Point[], editor = false): Promise<WalkingRoute | null> {
+function plan(start: Point, points: Point[], editor = false): Promise<WalkingRoute | null> {
   const id = ++counter
   const w = (worker ??= new Worker(new URL('./walk.worker.ts', import.meta.url), { type: 'module' }))
   return new Promise((resolve, reject) => {
@@ -89,26 +85,33 @@ function plan(points: Point[], editor = false): Promise<WalkingRoute | null> {
     }
     w.addEventListener('message', onMessage)
     w.addEventListener('error', fail)
-    w.postMessage({ id, points, editor })
+    w.postMessage({ id, start, points, editor })
   })
 }
-async function route(points: Point[], editor = false) {
-  const p = await plan(points, editor)
+async function route(start: Point, points: Point[], editor = false) {
+  const p = await plan(start, points, editor)
   if (!p) throw Error(noPath)
   return p
 }
-async function change(s: State, a: Input) {
+async function change(s: State, a: Input, mode: Mode) {
   const active = s.active
+  const start = mode === 'gps' ? a.start : center
   switch (a.type) {
     case 'draw':
     case 'custom': {
       if (active) break
+      if (!start || !inArea(start)) throw Error('Выбери старт в Ростове-на-Дону.')
       let name: string, points: Point[], level: number | null
+      let path: WalkingRoute | null = null
       if (a.type === 'draw') {
-        const pool = candidates(center, a.level)
-        const goal = pool[pick(pool.length)]
-        name = goal.name
-        points = [{ lat: goal.lat, lon: goal.lon }]
+        const pool = candidates(start, a.level)
+        do {
+          const [goal] = pool.splice(pick(pool.length), 1)
+          name = goal.name
+          points = [{ lat: goal.lat, lon: goal.lon }]
+          path = await plan(start, points)
+        } while (!path && pool.length)
+        if (!path) throw Error('Не удалось построить путь. Подойди к дорожке или увеличь радиус.')
         level = a.level
       } else {
         const saved = s.routes.find((r) => r.id === a.routeId)
@@ -117,7 +120,7 @@ async function change(s: State, a: Input) {
         points = saved.points
         level = null
       }
-      const radius = Math.round(lengthFrom(center, points))
+      const radius = Math.round(lengthFrom(start, points))
       if (radius < 100) throw Error('Выбери маршрут длиной хотя бы 100 м.')
       s.active = {
         id: randomId(),
@@ -125,9 +128,9 @@ async function change(s: State, a: Input) {
         created: Date.now(),
         radius,
         level,
-        start: center,
+        start,
         points,
-        plan: await route(points),
+        plan: path ?? (await route(start, points)),
       }
       break
     }
@@ -136,7 +139,12 @@ async function change(s: State, a: Input) {
       if (!active || active.id !== a.id) break
       const { id, name, level, radius, created }: Run = active
       const finished = a.type === 'finish'
-      const meters = finished ? active.plan!.meters : 0
+      const planned = active.plan!.meters
+      const { meters, seconds } = !finished
+        ? { meters: 0, seconds: 0 }
+        : mode === 'gps'
+          ? checkTrack(active, a.samples, Date.now())
+          : { meters: planned, seconds: Math.round(planned * 0.36) }
       s.history.unshift({
         id,
         name,
@@ -145,7 +153,7 @@ async function change(s: State, a: Input) {
         created,
         meters,
         ended: Date.now(),
-        seconds: Math.round(meters * 0.36),
+        seconds,
         status: finished ? 'done' : 'declined',
       })
       if (finished && level !== null) {
@@ -159,7 +167,7 @@ async function change(s: State, a: Input) {
       if (s.routes.length >= 50) throw Error('В коллекции 50 маршрутов. Удали один из них.')
       if (!a.name.trim() || !a.points.length || a.points.length > 12 || !a.points.every(inArea))
         throw Error('Проверь название и точки маршрута.')
-      await route(a.points)
+      await route(start, a.points)
       s.routes.unshift({ id: randomId(), name: a.name.trim(), points: a.points })
       break
     }
@@ -171,23 +179,39 @@ async function change(s: State, a: Input) {
       s.houses.find((h) => h.id === a.id)!.slot = a.slot
       break
     default:
-      throw Error('В демоверсии это действие недоступно.')
+      throw Error('Эта функция скоро станет доступна.')
   }
 }
 export async function demoApi(url: string, body?: unknown) {
   const request = new URL(url, location.href)
   const endpoint = url.split('?')[0]
-  if (endpoint === 'route') return route((body as Input).points, true)
+  const mode: Mode = request.searchParams.get('mode') === 'gps' ? 'gps' : 'demo'
+  if (endpoint === 'route') {
+    const { start, points } = body as Input
+    return route(start, points, true)
+  }
   const handle = async () => {
     if (endpoint === 'delete') {
       localStorage.removeItem(key)
+      localStorage.removeItem(legacyKey)
       return { ok: true }
     }
-    const saved = localStorage.getItem(key)
-    const s: State = saved ? JSON.parse(saved) : initial()
+    const store = readStore()
+    for (const profile of [store.demo, store.gps]) {
+      if (profile.active && profile.active.created <= Date.now() - 90 * 86400000) profile.active = null
+    }
+    const s = store[mode]
     if (endpoint === 'rankings') return leaders(s, request.searchParams.get('month') ?? '')
-    if (endpoint === 'action') await change(s, body as Input)
-    if (!saved || endpoint === 'action') localStorage.setItem(key, JSON.stringify(s))
+    if (endpoint === 'action') {
+      const input = body as Input
+      if (input.type === 'profile') {
+        const name = input.name.trim()
+        if (!name || name.length > 30) throw Error('Введи псевдоним от 1 до 30 символов.')
+        store.demo.name = store.gps.name = name
+      } else await change(s, input, mode)
+    }
+    localStorage.setItem(key, JSON.stringify(store))
+    localStorage.removeItem(legacyKey)
     return s
   }
   return navigator.locks ? navigator.locks.request(key, handle) : handle()
