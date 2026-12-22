@@ -11,11 +11,11 @@ import {
   Maximize,
   Minimize,
   LocateFixed,
-  Navigation,
+  LoaderCircle,
 } from 'lucide-react'
 import { len } from './client.ts'
-import { accuracyText, center, limits, minimum, distance, precise } from '../shared.ts'
-import type { Point, Sample, Active, Mode, WalkingRoute } from '../shared.ts'
+import { inArea, center, limits, minimum, distance, precise } from '../shared.ts'
+import type { Point, Sample, Active, WalkingRoute } from '../shared.ts'
 import { Art } from './Art.tsx'
 
 const xy = (p: Point) => L.latLng(p.lat, p.lon)
@@ -180,9 +180,12 @@ type Props = {
   active: Active | null
   custom: boolean
   points: Point[]
-  located: boolean
+  town: string
+  locating: boolean
+  disabled: boolean
+  focus?: Point
+  locate: () => void
   accuracy?: number
-  mode: Mode
   plan?: WalkingRoute | null
   selected: boolean
   undo: () => void
@@ -210,8 +213,11 @@ export function RunMap({
   active,
   custom,
   points,
-  mode,
-  located,
+  town,
+  locating,
+  disabled,
+  focus,
+  locate,
   accuracy,
   samples,
   add,
@@ -235,6 +241,9 @@ export function RunMap({
   current.current = { custom, add }
   const start = active?.start ?? origin
   const route = active?.points ?? plan?.stops ?? points
+  const local = inArea(start) && route.every(inArea)
+  const here =
+    simulated !== undefined && plan ? positionAlong(plan.path, simulated) : (samples.at(-1) ?? start)
   function view() {
     if (!map) return
     const { x, y } = map.getSize(),
@@ -255,7 +264,7 @@ export function RunMap({
     const diameter = Number.isFinite(r) ? 2 * r : 30000
     const target = Math.min(x - 82, y - (y < 370 ? 64 : 94))
     const zoom = Math.log2((target * 40075016.68 * Math.cos((p.lat * Math.PI) / 180)) / (diameter * 256))
-    if (level === 3) {
+    if (level === 3 && local) {
       map.fitBounds(
         [
           [47.18, 39.55],
@@ -265,7 +274,7 @@ export function RunMap({
       )
       return
     }
-    map.setView(p, Math.max(10.55, Math.min(16, zoom)), { animate: false })
+    map.setView(p, Math.max(8, Math.min(16, zoom)), { animate: false })
   }
   useLayoutEffect(() => {
     const m = L.map(dom.current!, {
@@ -273,17 +282,13 @@ export function RunMap({
       attributionControl: false,
       zoomSnap: 0.01,
       zoomDelta: 0.5,
-      minZoom: 10.55,
+      minZoom: 7,
+      touchZoom: true,
       maxZoom: 16,
       zoomAnimation: false,
       fadeAnimation: false,
       markerZoomAnimation: false,
       scrollWheelZoom: false,
-      maxBounds: [
-        [47.1, 39.43],
-        [47.37, 39.99],
-      ],
-      maxBoundsViscosity: 1,
     })
     m.setView(xy(center), 13)
     m.getPane('tilePane')!.append(base.current!)
@@ -302,16 +307,45 @@ export function RunMap({
       }
     }
     const node = dom.current!
+    const preventPageZoom = (event: Event) => event.preventDefault()
+    node.addEventListener('gesturestart', preventPageZoom, { passive: false })
+    node.addEventListener('gesturechange', preventPageZoom, { passive: false })
     node.addEventListener('keydown', enter)
     setMap(m)
     return () => {
       ro.disconnect()
+      node.removeEventListener('gesturestart', preventPageZoom)
+      node.removeEventListener('gesturechange', preventPageZoom)
       node.removeEventListener('keydown', enter)
       m.remove()
     }
   }, [])
   useEffect(() => {
     if (!map) return
+    markLoaded(false)
+    setError(false)
+    base.current!.hidden = !local
+    if (!local) {
+      const layer = L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
+        maxZoom: 18,
+        updateWhenIdle: true,
+        referrerPolicy: 'strict-origin',
+      })
+      let any = false
+      layer.on('tileload', () => {
+        any = true
+        markLoaded(true)
+        setError(false)
+      })
+      layer.on('load', () => {
+        if (!any) setError(true)
+      })
+      layer.addTo(map)
+      return () => {
+        layer.off()
+        layer.remove()
+      }
+    }
     let alive = true
     let draw: () => void
     load()
@@ -319,23 +353,38 @@ export function RunMap({
         if (!alive) return
         setError(false)
         draw = () => paint(base.current!.getContext('2d')!, map, data)
-        map.on('moveend resize', draw)
+        map.on('zoom moveend resize', draw)
         draw()
         markLoaded(true)
       })
       .catch(() => setError(true))
     return () => {
       alive = false
-      if (draw) map.off('moveend resize', draw)
+      if (draw) map.off('zoom moveend resize', draw)
     }
-  }, [map, reset])
+  }, [map, reset, local])
   useLayoutEffect(() => {
     // Switching fullscreen changes the map bounding box before ResizeObserver runs.
     // Apply the new projection synchronously, including for the very first tap.
+    if (map) {
+      map.setMaxBounds(
+        local
+          ? [
+              [47.1, 39.43],
+              [47.37, 39.99],
+            ]
+          : [
+              [-85, -180],
+              [85, 180],
+            ],
+      )
+      map.setMinZoom(local ? 10.55 : 7)
+    }
     map?.invalidateSize({ pan: false, animate: false })
     view()
   }, [
     map,
+    local,
     full,
     active?.id,
     level,
@@ -347,6 +396,13 @@ export function RunMap({
     selected,
     selected ? plan : null,
   ])
+  const lastFocus = useRef<Point | undefined>(undefined)
+  useLayoutEffect(() => {
+    if (map && focus && focus !== lastFocus.current) {
+      lastFocus.current = focus
+      map.setView(xy(focus), 16, { animate: false })
+    }
+  }, [map, focus])
   useEffect(() => {
     if (!map) return
     const group = L.layerGroup().addTo(map)
@@ -434,9 +490,7 @@ export function RunMap({
   }, [map, level, active, custom, points, start.lat, start.lon, size, plan, accuracy])
   useEffect(() => {
     if (!map) return
-    const position = xy(
-      simulated !== undefined && plan ? positionAlong(plan.path, simulated) : (samples.at(-1) ?? start),
-    )
+    const position = xy(here)
     const move = () => {
       const q = map.latLngToContainerPoint(position)
       player.current!.style.transform =
@@ -472,7 +526,7 @@ export function RunMap({
   }, [])
   return (
     <section
-      aria-label="Карта Ростова-на-Дону"
+      aria-label={'Карта · ' + town}
       className={
         'map-panel panel' + (full ? ' fullscreen' : '') + (active || custom ? ' with-route' : '')
       }
@@ -486,11 +540,13 @@ export function RunMap({
       <div ref={player} className="player">
         <Art kind="runner" />
       </div>
-      <button className="map-town floating" onClick={location}>
-        <MapPin size={18} />
-        <span>Ростов-на-Дону</span>
-        <ChevronDown size={16} />
-      </button>
+      {!active && (
+        <button className="map-town floating" disabled={disabled} onClick={location}>
+          <MapPin size={18} />
+          <span>{town}</span>
+          <ChevronDown size={16} />
+        </button>
+      )}
       <button
         className="floating expand"
         aria-label={full ? 'Свернуть карту' : 'Развернуть карту'}
@@ -508,10 +564,12 @@ export function RunMap({
       </div>
       <button
         className="floating locate"
-        aria-label="Вернуться к старту"
-        onClick={() => recenter((i) => i + 1)}
+        aria-label={locating ? 'Отменить поиск' : active ? 'Приблизить бегуна' : 'Где я'}
+        title={active ? 'Приблизить бегуна' : 'Определить местоположение'}
+        disabled={disabled && !locating}
+        onClick={() => (active ? map?.setView(xy(here), 16, { animate: false }) : locate())}
       >
-        <LocateFixed />
+        {locating ? <LoaderCircle className="spin" /> : <LocateFixed />}
       </button>
       {custom && <Crosshair className="center-target" size={22} />}
       {!error && !loaded && (
@@ -524,7 +582,7 @@ export function RunMap({
           Загрузить карту ещё раз
         </button>
       )}
-      {full && custom ? (
+      {full && custom && (
         <div className="floating full-edit">
           {plan
             ? len(plan.meters)
@@ -537,30 +595,6 @@ export function RunMap({
             <Undo2 size={19} />
           </button>
         </div>
-      ) : (
-        <button className="floating mode-btn" onClick={location}>
-          {mode === 'gps' && (
-            <i className={located && (accuracy === undefined || precise(accuracy)) ? mode : undefined} />
-          )}
-          {mode === 'demo' ? (
-            <>
-              <Navigation size={15} className="gps-invite" />
-              Включить GPS
-              <ChevronDown size={14} />
-            </>
-          ) : (
-            <>
-              {!located
-                ? 'Уточнить старт'
-                : accuracy === undefined
-                  ? 'GPS'
-                  : accuracy
-                    ? 'GPS ' + accuracyText(accuracy)
-                    : 'GPS · примерный старт'}{' '}
-              <ChevronDown size={15} />
-            </>
-          )}
-        </button>
       )}
       <div className="credits">
         <a href="https://openfreemap.org/" target="_blank" rel="noreferrer">

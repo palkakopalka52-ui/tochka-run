@@ -76,14 +76,13 @@ test('P1 · две вкладки получают одну цель, GPS-фин
     await context.setGeolocation({ latitude: center.lat, longitude: center.lon, accuracy: 3 })
     await context.grantPermissions(['geolocation'], { origin: url })
     await page.goto(url)
-    await page.getByRole('button', { name: 'Ростов-на-Дону' }).click()
-    await page.getByRole('button', { name: /Моё местоположение/ }).click()
+    await expect.poll(() => page.evaluate(() => localStorage.getItem('rq-mode'))).toBe('gps')
     await expect(page.getByRole('button', { name: 'Получить точку' })).toBeEnabled()
 
     // Both tabs can still draw. The stale tab requests a different radius.
     const other = await context.newPage()
     await other.goto(url)
-    await other.getByRole('button', { name: 'Определить старт' }).click()
+    await expect(other.getByRole('button', { name: 'Получить точку' })).toBeEnabled()
     await other.getByRole('radio', { name: /Средний/ }).click()
     const first = await action(page, 'Получить точку')
     const run = first.active!
@@ -141,7 +140,7 @@ test('P1 · две вкладки получают одну цель, GPS-фин
     expect(values).toHaveLength(2)
     await other.reload()
     await other.getByRole('link', { name: 'История' }).click()
-    await expect(other.getByText('Личная история GPS-забегов')).toBeVisible()
+    await expect(other.getByText(/GPS/)).toHaveCount(0)
     const row = other.locator('.list li')
     await expect(row).toHaveCount(1)
     await expect(row.locator('b')).toHaveText(run.name)

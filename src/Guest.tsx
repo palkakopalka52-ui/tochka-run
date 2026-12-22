@@ -1,25 +1,27 @@
 import { Art } from './Art.tsx'
 import { km, staticDemo } from './client.ts'
 import type { Mode, State } from '../shared.ts'
-import { ChevronRight, MapPin, Navigation } from 'lucide-react'
+import { Trophy } from 'lucide-react'
+import { profileScore } from '../rewards.ts'
 
 const skyline = [12, 19, 9].map((kind, slot) => ({ kind, slot, id: String(slot), runId: '' }))
-export function Welcome({ close }: { close: () => void }) {
+export function Welcome({ close, start }: { close: () => void; start: () => void }) {
   return (
     <>
       <div className="welcome-strip">
         <Art kind="banner" homes={skyline} />
         <Art kind="runner" />
       </div>
-      <p>Добеги до случайной точки в Ростове и получи дом для своего города.</p>
-      <p>
-        Это демоверсия с GPS и симуляцией на 30 секунд. Общий рейтинг и синхронизация пока отключены.
-      </p>
-      <p className="hint">
-        Прогресс хранится на устройстве. Для GPS оставь «Точку» открытой, а экран включённым.
-      </p>
-      <button className="primary" onClick={close}>
-        Начать
+      <p>Беги к случайной точке, зарабатывай очки и строй свой город.</p>
+      <small>
+        Демоверсия сохраняет прогресс на устройстве. Данные района загружаются из OpenStreetMap и
+        OpenFreeMap.
+      </small>
+      <button className="primary" onClick={start}>
+        Начать с геолокацией
+      </button>
+      <button className="textbtn" onClick={close}>
+        Без геолокации
       </button>
     </>
   )
@@ -29,10 +31,9 @@ type ProfileProps = {
   mode: Mode
   busy: boolean
   save: (name: string, visible: boolean) => void
-  changeLocation: () => void
   remove: () => void
 }
-export function Profile({ state, mode, busy, save, changeLocation, remove }: ProfileProps) {
+export function Profile({ state, mode, busy, save, remove }: ProfileProps) {
   const runs = state.history.filter((r) => r.status === 'done')
   const gps = mode === 'gps'
   return (
@@ -42,8 +43,11 @@ export function Profile({ state, mode, busy, save, changeLocation, remove }: Pro
           <Art kind="avatar" />
         </span>
         <div>
-          <h3>{state.name}</h3>
-          <small>Ростов-на-Дону</small>
+          <small>{gps ? 'Пробежки' : 'Симуляции'}</small>
+          <span className="profile-score">
+            <Trophy size={18} />
+            <b>{profileScore(state.history)}</b> очков
+          </span>
         </div>
       </div>
       <div className="numbers guest-totals">
@@ -57,11 +61,6 @@ export function Profile({ state, mode, busy, save, changeLocation, remove }: Pro
           <b>{state.houses.length}</b>Дома
         </span>
       </div>
-      <button className="mode-choice guest-mode" onClick={changeLocation}>
-        {gps ? <Navigation /> : <MapPin />}
-        {gps ? 'С GPS' : 'Без GPS'}
-        <ChevronRight size={18} />
-      </button>
       {(staticDemo || gps) && (
         <form
           onSubmit={(e) => {
@@ -91,12 +90,9 @@ export function Profile({ state, mode, busy, save, changeLocation, remove }: Pro
           </button>
         </form>
       )}
-      <p className="hint">
-        {staticDemo
-          ? 'Профиль хранится на этом устройстве. У каждого режима свой город и история.'
-          : (gps ? '' : 'Сменить псевдоним можно в режиме GPS. ') +
-            'Профиль привязан к браузеру и удаляется после 90 дней без активности. При очистке cookie доступ к нему потеряется.'}
-      </p>
+      {!staticDemo && (
+        <small>Профиль привязан к браузеру и удаляется после 90 дней без активности.</small>
+      )}
       <button className="textbtn danger" onClick={remove}>
         Удалить профиль
       </button>

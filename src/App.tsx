@@ -1,6 +1,9 @@
+import { nearestCity, cities, rostov, type City as Town } from '../cities.ts'
+import { CityPicker } from './CityPicker.tsx'
+import { scoreChange, rarity } from '../rewards.ts'
 import { Profile, Welcome } from './Guest.tsx'
 import { openMiniApp, openLocationSettings, telegramGPS } from './telegram.ts'
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
 import { createRoot } from 'react-dom/client'
 import {
@@ -11,17 +14,13 @@ import {
   History,
   Building2,
   Trophy,
-  Info,
   Dices,
   Flag,
   Plus,
   Undo2,
   Trash2,
   X,
-  Navigation,
-  Check,
   CircleHelp,
-  BookOpen,
 } from 'lucide-react'
 import '@fontsource-variable/manrope'
 import './style.css'
@@ -37,7 +36,6 @@ import { City, Banner } from './City.tsx'
 import { locate, useTracker, type StartFix } from './useTracker.ts'
 import {
   accuracyText,
-  center,
   checkTrack,
   levels,
   limits,
@@ -45,6 +43,7 @@ import {
   houseNames,
   distance,
   inArea,
+  validPoint,
   precise,
 } from '../shared.ts'
 import type { State, Result, Mode, Point } from '../shared.ts'
@@ -100,9 +99,8 @@ const welcomeKey = 'tochka-run:intro-seen'
 const modeKey = staticDemo ? 'tochka-run:mode' : 'rq-mode'
 const titles = {
   welcome: 'Добро пожаловать в Точку',
-  soon: 'Общий рейтинг',
   help: 'Как это работает',
-  mode: 'Место старта',
+  city: 'Выбери город',
   profile: 'Профиль',
   remove: 'Удалить профиль?',
   decline: 'Отказаться от точки?',
@@ -112,6 +110,8 @@ const titles = {
   deleteRoute: 'Удалить маршрут?',
 }
 const noPoints: Point[] = []
+const cityKey = modeKey + ':city'
+const manualKey = modeKey + ':manual'
 const gpsPolicy = staticDemo ? 'local' : 'ranked'
 function App() {
   const [page, setPage] = useState(paths),
@@ -129,8 +129,21 @@ function App() {
     [search, setSearch] = useState<{ native: boolean; message: string }>(),
     [home, selectHome] = useState(''),
     [finished, done] = useState<Result>()
-  const origin = mode === 'gps' && gps ? gps.point : center,
-    active = state?.active ?? null
+  const [town, setTown] = useState(
+    () => cities.find((c) => c.name + '|' + c.region === localStorage.getItem(cityKey)) ?? rostov,
+  )
+  const [focus, focusOn] = useState<Point>()
+  const [gpsIssue, setGpsIssue] = useState(false)
+  const origin = useMemo(
+    () => (mode === 'gps' && gps ? gps.point : { lat: town.lat, lon: town.lon }),
+    [mode, gps, town],
+  )
+  const active = state?.active ?? null
+  const marker = active?.start ?? origin
+  const townName = useMemo(() => {
+    const nearest = nearestCity(marker)
+    return distance(nearest, marker) > 45000 ? 'Моя локация' : nearest.name
+  }, [marker])
   const [weight, setWeight] = useState<number | null>(null)
   const settings = { weight, setWeight }
   const selectedRoute = state?.routes.find((r) => r.id === routeId)
@@ -160,7 +173,10 @@ function App() {
   function close() {
     if (!lock.current || locating.current) {
       locating.current?.abort()
-      if (modal === 'welcome') localStorage.setItem(welcomeKey, '1')
+      if (modal === 'welcome') {
+        localStorage.setItem(welcomeKey, '1')
+        localStorage.setItem(manualKey, '1')
+      }
       show(null)
       setError('')
     }
@@ -201,25 +217,80 @@ function App() {
       lock.current = false
     }
   }
-  function load(next: Mode, requestLocation = false, native = viaTelegram) {
-    return perform(async () => {
-      const s = await api<State>('state?mode=' + next)
-      const fix = requestLocation && next === 'gps' && !s.active ? await findStart(native) : undefined
-      if (requestLocation && telegramGPS()) {
-        localStorage.setItem('tochka-run:source', native ? 'telegram' : 'browser')
-        setViaTelegram(native)
-      }
-      modeSet(next)
-      localStorage.setItem(modeKey, next)
-      setState(s)
-      show(staticDemo && !localStorage.getItem(welcomeKey) ? 'welcome' : null)
+  function setProfile(next: Mode, s: State) {
+    modeSet(next)
+    localStorage.setItem(modeKey, next)
+    setState(s)
+    selectHome('')
+    if (next !== mode) {
       toggle(false)
-      selectHome('')
       setPoints([])
-      position(fix)
       selectRoute('')
       setTitle('')
+    }
+  }
+  async function detect(native = viaTelegram, zoom = true) {
+    if (locating.current) {
+      locating.current.abort()
+      return
+    }
+    await perform(async () => {
+      setGpsIssue(false)
+      try {
+        const s = await api<State>('state?mode=gps')
+        const fix = s.active ? undefined : await findStart(native)
+        setProfile('gps', s)
+        localStorage.removeItem(manualKey)
+        if (telegramGPS()) localStorage.setItem('tochka-run:source', native ? 'telegram' : 'browser')
+        setViaTelegram(native)
+        position(fix)
+        if (zoom && fix) focusOn(fix.point)
+      } catch (e) {
+        if (!(e instanceof DOMException && e.name === 'AbortError')) {
+          setGpsIssue(true)
+          localStorage.setItem(manualKey, '1')
+        }
+        throw e
+      }
     })
+  }
+  function chooseCity(c: Town) {
+    void perform(async () => {
+      const s = await api<State>('state?mode=demo')
+      if (s.active && distance(s.active.start, c) > 100) {
+        throw Error('Сначала заверши симуляцию в городе «' + nearestCity(s.active.start).name + '».')
+      }
+      setProfile('demo', s)
+      localStorage.setItem(manualKey, '1')
+      localStorage.setItem(cityKey, c.name + '|' + c.region)
+      setTown(c)
+      position(undefined)
+      focusOn(undefined)
+      setGpsIssue(false)
+      selectRoute('')
+      setPoints([])
+      setTitle('')
+      show(null)
+    })
+  }
+  async function load(next: Mode) {
+    let auto = false
+    await perform(async () => {
+      const s = await api<State>('state?mode=' + next)
+      setProfile(next, s)
+      if (staticDemo && !localStorage.getItem(welcomeKey)) show('welcome')
+      else if (page === 'run' && !s.active && !localStorage.getItem(manualKey)) {
+        auto = next === 'gps' || staticDemo
+        if (!auto && navigator.permissions) {
+          try {
+            auto = (await navigator.permissions.query({ name: 'geolocation' })).state === 'granted'
+          } catch {
+            /* no permission API */
+          }
+        }
+      }
+    })
+    if (auto) await detect(viaTelegram, false)
   }
   useEffect(() => {
     void load(mode)
@@ -227,7 +298,11 @@ function App() {
   async function action(input: object) {
     const s = await api<State>('action?mode=' + mode, input)
     setState(s)
-    if (active && !s.active && mode === 'gps') position(undefined)
+    if (active && !s.active && mode === 'gps') {
+      setTown(nearestCity(active.start))
+      position(undefined)
+      focusOn(undefined)
+    }
     show(null)
     return s
   }
@@ -237,8 +312,8 @@ function App() {
       if (mode === 'gps' && (!gps || gps.previewOnly || Date.now() - gps.received > 30000)) {
         const fix = await findStart()
         position(fix)
-        if (!gps || gps.previewOnly || !precise(fix.accuracy)) return
-        if (distance(gps.point, fix.point) > 50) {
+        if (fix.previewOnly || !precise(fix.accuracy)) return
+        if (gps && distance(gps.point, fix.point) > 50) {
           setError('Старт изменился. Проверь своё положение на карте и подтверди выбор.')
           return
         }
@@ -268,8 +343,8 @@ function App() {
   }
   const add = (p: Point) => {
     setError('')
-    if (!inArea(p)) {
-      setError('Выбери точку в Ростове-на-Дону.')
+    if (!validPoint(p)) {
+      setError('Выбери точку на карте.')
       return
     }
     if (waypoints.length >= 12) {
@@ -287,35 +362,16 @@ function App() {
   function profile() {
     show('profile')
   }
-  function changeLocation() {
-    if (busy) return
-    show('mode')
-  }
-  const startHint =
-    !modal && search ? (
-      <div className="start-hint">
-        <span role="status">{search.message}</span>
-        <button onClick={() => locating.current?.abort()}>Отмена</button>
-      </div>
-    ) : gps?.previewOnly ? (
-      <div className="start-hint">
-        <span role="status">
-          <b>{accuracyText(gps.accuracy)}</b> · Для записи нужно до {localAccuracy} м
-        </span>
-        <button disabled={busy} onClick={changeLocation}>
-          {telegramGPS() ? 'Другой GPS' : 'Настройки'}
-        </button>
-      </div>
-    ) : mode === 'gps' && gps && !precise(gps.accuracy) ? (
-      <div className="start-hint">
-        <span role="status">
-          <b>{accuracyText(gps.accuracy)}</b> · Проверь старт на карте
-        </span>
-        <button disabled={busy} onClick={() => perform(async () => position(await findStart()))}>
-          Уточнить
-        </button>
-      </div>
-    ) : null
+  const startHint = search ? (
+    <span role="status">{search.message}</span>
+  ) : gps?.previewOnly ? (
+    <span role="status">
+      {accuracyText(gps.accuracy)}. Для записи нужно до {localAccuracy} м.
+    </span>
+  ) : mode === 'gps' && gps && !precise(gps.accuracy) ? (
+    <span role="status">{accuracyText(gps.accuracy)}. Проверь метку.</span>
+  ) : null
+  const alternative = telegramGPS() && !search && (gpsIssue || !!startHint)
   const warning = error && (
     <div className="notice" role="alert">
       {error}
@@ -386,17 +442,17 @@ function App() {
         {page !== 'run' && (
           <div className="row page-title">
             <h1>{nav.find((n) => n[0] === page)?.[1]}</h1>
-            <button className="secondary small" onClick={changeLocation}>
-              {mode === 'demo' ? 'Без GPS' : 'GPS'}
-              <ChevronDown size={16} />
-            </button>
           </div>
         )}
         {page === 'run' ? (
           <div className="dashboard">
             <RunMap
-              {...{ level, origin, active, mode, add }}
-              located={!!gps || !!active}
+              {...{ level, origin, active, add }}
+              town={townName}
+              locating={!!search}
+              disabled={busy}
+              focus={focus}
+              locate={() => detect()}
               accuracy={active ? undefined : gps?.accuracy}
               points={waypoints}
               plan={active?.plan ?? preview?.plan}
@@ -406,14 +462,15 @@ function App() {
               simulated={mode === 'demo' && recording ? tr.meters : undefined}
               custom={custom && !active}
               samples={tr.samples}
-              location={changeLocation}
+              location={() => {
+                setError('')
+                show('city')
+              }}
             />
             <section className="panel control">
               {active ? (
                 <Trip
                   {...{ active, mode, tr, busy, show, finish, settings }}
-                  startAccuracy={gps?.accuracy}
-                  changeSource={telegramGPS() ? changeLocation : undefined}
                   clearError={() => setError('')}
                 />
               ) : (
@@ -429,18 +486,36 @@ function App() {
                       <Dices />
                       Случайная
                     </button>
-                    <button onClick={() => toggle(true)} aria-pressed={custom}>
+                    <button
+                      onClick={() => {
+                        toggle(true)
+                        if (!active && mode === 'gps' && !gps && !busy) void detect(viaTelegram, false)
+                      }}
+                      aria-pressed={custom}
+                    >
                       <RouteIcon />
                       Свой маршрут
                     </button>
                   </div>
+                  {(startHint || alternative) && (
+                    <div className="start-hint">
+                      {startHint}
+                      {alternative && (
+                        <button onClick={() => detect(!viaTelegram)} disabled={busy}>
+                          {viaTelegram ? 'GPS браузера' : 'GPS Telegram'}
+                        </button>
+                      )}
+                      {gpsIssue && telegramGPS() && !busy && (
+                        <button onClick={openLocationSettings}>Разрешения</button>
+                      )}
+                    </div>
+                  )}
                   {!custom ? (
                     <>
                       <div className="difficulty">
                         <h3>Радиус поиска</h3>
                         <span className="home-prize">
-                          <Art kind="home" index={0} />
-                          Дом за финиш
+                          <Art kind="home" index={0} />+{scoreChange({ level, status: 'done' })} очков
                         </span>
                       </div>
                       <div className="choices" role="radiogroup" aria-label="Радиус задания">
@@ -467,45 +542,28 @@ function App() {
                           >
                             <Art index={i} />
                             <b>{text}</b>
-                            <span>{i < 3 ? 'до ' + km(limits[i]) + ' км' : 'Без лимита'}</span>
+                            <span>
+                              {i < 3
+                                ? 'до ' + km(limits[i]) + ' км'
+                                : inArea(origin)
+                                  ? 'Наугад'
+                                  : 'до 16 км'}
+                            </span>
                             <i />
                           </button>
                         ))}
                       </div>
-                      {startHint ?? (
-                        <div className="min">
-                          <Info size={16} />
-                          <span>От 500 м по прямой. Путь по улицам может быть длиннее.</span>
-                        </div>
-                      )}
-                      <button className="primary" disabled={busy} onClick={() => startJob()}>
-                        {needsStart ? <Navigation /> : <Dices />}
-                        {search
-                          ? 'Определяем старт…'
-                          : busy
-                            ? 'Ищем точку…'
-                            : needsStart
-                              ? gps
-                                ? 'Уточнить старт'
-                                : 'Определить старт'
-                              : 'Получить точку'}
+                      <button
+                        className="primary"
+                        disabled={busy || !!gps?.previewOnly}
+                        onClick={() => startJob()}
+                      >
+                        <Dices />
+                        {busy && !search ? 'Ищем точку…' : 'Получить точку'}
                       </button>
                     </>
                   ) : (
                     <div className="custom">
-                      <h3>Свой маршрут</h3>
-                      {startHint}
-                      <p>Нажми на карту. Привяжем до 12 точек к ближайшим дорожкам в пределах 90 м.</p>
-                      {needsStart && (
-                        <button
-                          className="secondary"
-                          disabled={busy}
-                          onClick={() => perform(async () => position(await findStart()))}
-                        >
-                          <Navigation size={16} />
-                          {gps ? 'Уточнить старт' : 'Определить старт'}
-                        </button>
-                      )}
                       {state.routes.length > 0 && (
                         <div className="saved">
                           {state.routes.map((r) => (
@@ -559,7 +617,7 @@ function App() {
                       )}
                       {selectedRoute ? (
                         <button
-                          disabled={busy || needsStart || !!preview?.error}
+                          disabled={busy || !!gps?.previewOnly || !!preview?.error}
                           className="primary"
                           onClick={() => startJob(selectedRoute.id)}
                         >
@@ -631,109 +689,30 @@ function App() {
             }
           />
         ) : page === 'ranking' ? (
-          <Ranking
-            state={state}
-            mode={mode}
-            profile={staticDemo ? () => show('soon') : mode === 'demo' ? changeLocation : profile}
-          />
+          <Ranking state={state} mode={mode} profile={profile} />
         ) : (
-          <HistoryPage state={state} mode={mode} />
+          <HistoryPage state={state} />
         )}
       </main>
       {modal && (
         <Dialog title={titles[modal]} close={close}>
           {warning}
-          {modal === 'welcome' && <Welcome close={close} />}
-          {modal === 'soon' && (
-            <>
-              <p>
-                Эта функция скоро станет доступна. Пока здесь можно сравнить свои результаты по месяцам.
-              </p>
-              <button className="primary" onClick={close}>
-                Понятно
-              </button>
-            </>
+          {modal === 'welcome' && (
+            <Welcome
+              close={close}
+              start={() => {
+                localStorage.setItem(welcomeKey, '1')
+                show(null)
+                void detect(viaTelegram, false)
+              }}
+            />
           )}
-          {modal === 'mode' && (
-            <>
-              <p>
-                {recording
-                  ? 'Останови запись, чтобы сменить режим.'
-                  : gps?.previewOnly
-                    ? 'Включи точную геопозицию для ' +
-                      (viaTelegram ? 'Telegram' : 'браузера') +
-                      ' в настройках телефона.' +
-                      (telegramGPS() ? ' Или выбери другой источник.' : '')
-                    : 'У каждого режима свой город и история.'}
-              </p>
-              <button
-                className="mode-choice"
-                aria-busy={!!search && (search.native || !telegramGPS())}
-                aria-pressed={mode === 'gps' && (!telegramGPS() || viaTelegram)}
-                disabled={recording || busy}
-                onClick={() => load('gps', true, telegramGPS())}
-              >
-                <Navigation />
-                <span>
-                  <b>Моё местоположение</b>
-                  <small role="status">
-                    {search && (search.native || !telegramGPS())
-                      ? search.message
-                      : telegramGPS()
-                        ? 'Получить координаты через Telegram. Для записи держи приложение открытым.'
-                        : 'Запросить GPS и начать со своего места в Ростове-на-Дону.'}
-                  </small>
-                </span>
-                {mode === 'gps' && (!telegramGPS() || viaTelegram) && <Check />}
-              </button>
-              {telegramGPS() && (
-                <button
-                  className="mode-choice"
-                  aria-busy={!!search && !search.native}
-                  aria-pressed={mode === 'gps' && !viaTelegram}
-                  disabled={recording || busy}
-                  onClick={() => load('gps', true, false)}
-                >
-                  <MapPinned />
-                  <span>
-                    <b>GPS встроенного браузера</b>
-                    <small role="status">
-                      {search && !search.native
-                        ? search.message
-                        : 'Попробуй, если Telegram показывает старую позицию. Потребуется отдельное разрешение.'}
-                    </small>
-                  </span>
-                  {mode === 'gps' && !viaTelegram && <Check />}
-                </button>
-              )}
-              {telegramGPS() && !busy && (error || gps?.previewOnly) && (
-                <button className="secondary" onClick={openLocationSettings}>
-                  Настройки геолокации Telegram
-                </button>
-              )}
-              <button
-                className="mode-choice"
-                aria-pressed={mode === 'demo'}
-                disabled={recording || busy}
-                onClick={() => load('demo')}
-              >
-                <BookOpen />
-                <span>
-                  <b>Без GPS</b>
-                  <small>Старт из центра Ростова. Симуляция пробежки занимает 30 секунд.</small>
-                </span>
-                {mode === 'demo' && <Check />}
-              </button>
-              <p className="hint">
-                {staticDemo
-                  ? 'Старт и путь хранятся на устройстве до финиша или отказа. Запись GPS остаётся в памяти открытой страницы. Сохранённые маршруты можно удалить в любой момент.'
-                  : 'Точный старт хранится до закрытия задания, максимум 90 дней. При финише сервер проверит трек и сохранит только результат с названием места и временем. Собственные маршруты хранятся до удаления.'}
-              </p>
-            </>
+          {modal === 'city' && (
+            <CityPicker current={mode === 'demo' ? town : undefined} select={chooseCity} busy={busy} />
           )}
           {modal === 'profile' && (
             <Profile
-              {...{ state, mode, busy, changeLocation }}
+              {...{ state, mode, busy }}
               save={(name, visible) =>
                 perform(async () => {
                   await action({ type: 'profile', name, visible })
@@ -756,6 +735,8 @@ function App() {
                   perform(async () => {
                     await api('delete', {})
                     localStorage.removeItem(modeKey)
+                    localStorage.removeItem(cityKey)
+                    localStorage.setItem(manualKey, '1')
                     localStorage.removeItem('tochka-run:source')
                     tr.stop()
                     location.replace(location.pathname)
@@ -772,17 +753,14 @@ function App() {
           {modal === 'help' && (
             <>
               <p>
-                Выбери радиус. Серый круг у старта исключает ближайшие 500 м. Радиус измеряется по
-                прямой. Путь по улицам может быть длиннее, обратная дорога в него не входит.
+                Финиш выпадает от 500 м до выбранного радиуса по прямой. Путь по улицам может быть
+                длиннее.
               </p>
               <p>
-                Полученную точку нельзя заменить. Отказ запишется в личную историю. Сразу после него
-                можно получить новое задание.
+                Добеги до точки и финишируй в пределах 50 м. За случайную цель получишь дом и очки. Свои
+                маршруты идут только в историю.
               </p>
-              <p>
-                Добеги до цели и финишируй в пределах 50 м от неё. За каждую случайную точку получишь
-                дом. Свои маршруты идут только в историю.
-              </p>
+              <p>Отказ снимает 5 очков. Сразу после него можно получить новую цель.</p>
               <button className="primary" onClick={close}>
                 Понятно
               </button>
@@ -796,8 +774,7 @@ function App() {
               <p>
                 {
                   {
-                    decline:
-                      'В личной истории появится один отказ. Километры и дома сохранятся. Новую точку можно взять сразу.',
+                    decline: 'Ты потеряешь 5 очков. Дома и километры сохранятся.',
                     cancel: 'Забег не будет засчитан. Маршрут останется в сохранённых, отказа не будет.',
                     stop: 'Эта запись пропадёт. Задание останется, и ты сможешь начать его со старта ещё раз.',
                     deleteRoute: 'Маршрут исчезнет из сохранённых. Прошлые забеги останутся в истории.',
@@ -839,6 +816,9 @@ function App() {
                 <>
                   <Art kind="home" index={reward.kind} />
                   <h2>{houseNames[reward.kind]}</h2>
+                  <span className="reward-points">
+                    {rarity(reward.kind)} · +{scoreChange(finished)} очков
+                  </span>
                 </>
               ) : (
                 <Flag />
@@ -849,17 +829,13 @@ function App() {
                   <b>{len(finished.meters)}</b>Пройдено
                 </span>
                 <span>
-                  <b>{time(finished.seconds)}</b>Время
+                  <b>{time(finished.seconds)}</b>
+                  {mode === 'demo' ? 'Расчётное время' : 'Время'}
                 </span>
               </div>
               <Energy meters={finished.meters} settings={settings} />
               {finished.precision === 'approximate' && (
                 <p>Расстояние примерное из-за погрешности GPS.</p>
-              )}
-              {mode === 'demo' ? (
-                <p>Симуляция · время и расстояние расчётные.</p>
-              ) : (
-                finished.level !== null && <p>Дальность точки по прямой — {len(finished.radius)}.</p>
               )}
               {reward && (
                 <button className="primary" onClick={() => go('city')}>

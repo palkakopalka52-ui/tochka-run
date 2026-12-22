@@ -12,24 +12,11 @@ type Props = {
   mode: Mode
   tr: ReturnType<typeof useTracker>
   busy: boolean
-  startAccuracy?: number
-  changeSource?: () => void
   show: (dialog: 'cancel' | 'help' | 'decline' | 'stop') => void
   finish: () => void
   clearError: () => void
 }
-export function Trip({
-  active,
-  mode,
-  tr,
-  busy,
-  show,
-  finish,
-  clearError,
-  settings,
-  startAccuracy,
-  changeSource,
-}: Props) {
+export function Trip({ active, mode, tr, busy, show, finish, clearError, settings }: Props) {
   const recording = tr.running || tr.frozen
   const final = active?.points.at(-1),
     last = tr.samples.at(-1)
@@ -83,23 +70,16 @@ export function Trip({
             <p role="status">
               {last && !tr.message && (
                 <span className="fix-info">
-                  {tr.viaTelegram ? 'Telegram' : 'GPS'} · {accuracyText(last.accuracy)} ·{' '}
-                  {!precise(last.accuracy) && 'Примерная запись. '}
+                  {accuracyText(last.accuracy)} · {!precise(last.accuracy) && 'Примерная запись. '}
                 </span>
               )}
-              {tr.message ||
-                (remain <= 50
-                  ? 'Ты у цели. Проверь, что все точки пройдены.'
-                  : 'Держи страницу открытой во время записи.')}
+              {tr.message || (remain <= 50 ? 'Ты у цели.' : 'Держи страницу открытой.')}
             </p>
           )}
           <button className="primary" disabled={busy || (mode === 'gps' && !last)} onClick={finish}>
             <Flag />
             {tr.frozen ? 'Повторить отправку' : mode === 'demo' ? 'Сразу к финишу' : 'Финишировать'}
           </button>
-          {mode === 'demo' && (
-            <p role="status">Симуляция за 30 секунд. На финише засчитаем весь маршрут.</p>
-          )}
           <button className="secondary" onClick={() => show('stop')}>
             <Square size={16} /> Остановить запись
           </button>
@@ -111,19 +91,6 @@ export function Trip({
             <Energy meters={active.plan.meters} settings={settings} label="По улицам" />
           ) : (
             <p role="alert">Путь по улицам не найден. Проверь доступ к финишу на месте.</p>
-          )}
-          {mode === 'gps' && (changeSource || startAccuracy !== undefined) && (
-            <div className="start-hint source-choice">
-              <span>
-                {tr.viaTelegram ? 'GPS Telegram' : 'GPS браузера'}
-                {startAccuracy !== undefined && ' · ' + accuracyText(startAccuracy)}
-              </span>
-              {changeSource && (
-                <button onClick={changeSource} disabled={busy}>
-                  Сменить GPS
-                </button>
-              )}
-            </div>
           )}
           <button
             className="primary"
@@ -145,12 +112,8 @@ export function Trip({
       >
         {active.level === null ? 'Отменить маршрут' : 'Отказаться от точки'}
       </button>
-      {!recording && (
-        <p className="trip-tip">
-          {mode === 'demo'
-            ? 'Без GPS · 30 секунд · В одну сторону'
-            : 'Стартуй в пределах 50 м от отметки. Оставь «Точку» открытой, а экран включённым. При перезагрузке трек потеряется. Проверь переходы на месте.'}
-        </p>
+      {!recording && mode === 'gps' && (
+        <p className="trip-tip">Стартуй в пределах 50 м от метки. Проверяй переходы на месте.</p>
       )}
     </div>
   )

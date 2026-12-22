@@ -13,11 +13,48 @@ import {
   X,
 } from 'lucide-react'
 import { openSlots } from '../town.ts'
+import { rarity } from '../rewards.ts'
 import { centre, sites, width, height, cityScene } from './townScene.ts'
 import './city.css'
 import { Art } from './Art.tsx'
+import { len } from './client.ts'
 import { houseNames } from '../shared.ts'
-import type { State, House } from '../shared.ts'
+import type { State, House, Result } from '../shared.ts'
+
+const finishDate = new Intl.DateTimeFormat('ru-RU', {
+  dateStyle: 'short',
+  timeStyle: 'short',
+  timeZone: 'Europe/Moscow',
+})
+
+function Rarity({ kind, compact }: { kind: number; compact?: boolean }) {
+  const label = rarity(kind)
+  return (
+    <span className="home-rarity" data-rarity={label} aria-hidden={compact}>
+      <i />
+      {!compact && label}
+    </span>
+  )
+}
+
+function Finish({ source, house }: { source?: Result; house: House }) {
+  return (
+    <span className="home-source">
+      {source ? (
+        <>
+          <span>{source.name}</span> · {len(source.meters)}
+        </>
+      ) : (
+        'Место не сохранено'
+      )}
+      <span>
+        {source && finishDate.format(source.ended) + ' · '}
+        {house.slot === null ? 'В коллекции' : 'Участок ' + (house.slot + 1)}
+      </span>
+    </span>
+  )
+}
+
 export function Banner({ homes, open }: { homes: House[]; open: () => void }) {
   const count = new Set(homes.map((h) => h.kind)).size
   const placed = homes.filter((h) => h.slot !== null).sort((a, b) => a.slot! - b.slot!)
@@ -30,7 +67,7 @@ export function Banner({ homes, open }: { homes: House[]; open: () => void }) {
           Мой город <ChevronRight size={22} />
         </span>
         <span>
-          Открыто домов{' '}
+          Открыто видов{' '}
           <b>
             {count} из {houseNames.length}
           </b>
@@ -55,25 +92,55 @@ export function City({
 }) {
   const { houses } = state
   const container = useRef<HTMLDivElement>(null)
+  const currentCopy = useRef<HTMLButtonElement>(null)
   const [preview, setPreview] = useState<number | null>(null)
-  const unlocked = new Set(houses.map((h) => h.kind))
-  const [choice, choose] = useState(select || houses.find((h) => h.slot === null)?.id || houses[0]?.id)
-  const id = houses.some((h) => h.id === choice)
-    ? choice
-    : houses.find((h) => h.slot === null)?.id || houses[0]?.id
-  const selected = houses.find((h) => h.id === id)
-  const source = state.history.find((r) => r.id === selected?.runId)
+  const groups = houseNames.map((): House[] => [])
+  for (const house of houses) groups[house.kind].push(house)
+  const sources = new Map(state.history.map((run) => [run.id, run]))
+  const first = houses.find((h) => h.slot === null) ?? houses[0]
+  const [choice, choose] = useState(select || first?.id)
+  const selected = houses.find((h) => h.id === choice) ?? first
+  const copies = selected ? groups[selected.kind] : []
+
+  function selectFromCollection(id: string) {
+    choose(id)
+    const frame = container.current
+    if (frame && frame.getBoundingClientRect().top < 0 && matchMedia('(max-width:760px)').matches) {
+      frame.scrollIntoView({
+        block: 'start',
+        behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth',
+      })
+    }
+  }
+
+  // Selecting a plot can pick an older copy outside the visible part of the list.
+  useLayoutEffect(() => {
+    const row = currentCopy.current
+    if (!row) return
+    const list = row.parentElement!
+    const bottom = row.offsetTop + row.offsetHeight
+    if (row.offsetTop < list.scrollTop) list.scrollTop = row.offsetTop
+    else if (bottom > list.scrollTop + list.clientHeight) list.scrollTop = bottom - list.clientHeight
+  }, [selected?.id, copies.length])
+
   return (
     <div className="city-grid" ref={container}>
-      <TownMap houses={houses} selected={selected} choose={choose} busy={busy} place={place} />
+      <TownMap
+        houses={houses}
+        selected={selected}
+        source={copies.length > 1 ? sources.get(selected.runId) : undefined}
+        choose={choose}
+        busy={busy}
+        place={place}
+      />
       <section className="panel box collection">
         <h2>
           Коллекция{' '}
           <small>
-            {unlocked.size} из {houseNames.length} видов
+            {groups.filter((group) => group.length).length} из {houseNames.length} видов
           </small>
         </h2>
-        {selected ? (
+        {selected && (
           <>
             <div className="home-detail">
               <button
@@ -84,72 +151,76 @@ export function City({
               >
                 <Art kind="home" index={selected.kind} />
               </button>
-              <div>
-                <h3>{houseNames[selected.kind]}</h3>
-                <span>
-                  {source?.name} · {((source?.meters ?? 0) / 1000).toLocaleString('ru-RU')} км
-                </span>
+              <div className="home-info">
+                <h3>
+                  {houseNames[selected.kind]}
+                  {copies.length > 1 && <span> ×{copies.length}</span>}
+                </h3>
+                <Rarity kind={selected.kind} />
+                {copies.length === 1 && <Finish house={selected} source={sources.get(selected.runId)} />}
               </div>
             </div>
-
+            {copies.length > 1 && (
+              <div className="home-copies" role="group" aria-label="Выбрать экземпляр">
+                {copies.map((house, i) => (
+                  <button
+                    key={house.id}
+                    ref={house.id === selected.id ? currentCopy : null}
+                    aria-pressed={house.id === selected.id}
+                    onClick={() => selectFromCollection(house.id)}
+                  >
+                    <span className="copy-number">{copies.length - i}</span>
+                    <Finish house={house} source={sources.get(house.runId)} />
+                    {house.id === selected.id && <Check size={18} />}
+                  </button>
+                ))}
+              </div>
+            )}
             {selected.slot !== null && (
-              <button className="secondary" disabled={busy} onClick={() => place(id, null)}>
+              <button className="secondary" disabled={busy} onClick={() => place(selected.id, null)}>
                 <Warehouse size={18} /> Вернуть в коллекцию
               </button>
             )}
           </>
-        ) : (
-          <p>Нажми на дом, чтобы рассмотреть его поближе.</p>
         )}
         <div className="homes" aria-label="Дома в коллекции" role="group">
-          {houses.map((h) => (
-            <button
-              key={h.id}
-              className={h.id === id ? 'selected' : ''}
-              aria-label={
-                houseNames[h.kind] + (h.slot === null ? ' в коллекции' : ' · Участок ' + (h.slot + 1))
-              }
-              aria-pressed={h.id === id}
-              onClick={() => {
-                choose(h.id)
-                const frame = container.current
-                if (
-                  frame &&
-                  frame.getBoundingClientRect().top < 0 &&
-                  matchMedia('(max-width:760px)').matches
-                ) {
-                  frame.scrollIntoView({
-                    block: 'start',
-                    behavior: matchMedia('(prefers-reduced-motion: reduce)').matches
-                      ? 'instant'
-                      : 'smooth',
-                  })
-                }
-              }}
-            >
-              <Art kind="home" index={h.kind} />
-              {h.slot !== null && <Check size={14} />}
-            </button>
-          ))}
-          {houseNames.map((name, i) =>
-            unlocked.has(i) ? null : (
+          {houseNames.map((name, kind) => {
+            const group = groups[kind]
+            const active = selected?.kind === kind
+            const home = active ? selected : (group.find((h) => h.slot === null) ?? group[0])
+            const amount = group.length
+            const status =
+              amount > 1
+                ? ' · ×' + amount
+                : home?.slot == null
+                  ? ' в коллекции'
+                  : ' · Участок ' + (home.slot + 1)
+            return (
               <button
-                key={name}
-                className="catalog-item"
-                title={name}
-                aria-label={'Посмотреть ' + name + ' · ещё не открыто'}
-                aria-haspopup="dialog"
-                onClick={() => setPreview(i)}
+                key={kind}
+                className={!home ? 'catalog-item' : active ? 'selected' : ''}
+                title={name + ' · ' + rarity(kind)}
+                aria-description={rarity(kind)}
+                aria-label={home ? name + status : 'Посмотреть ' + name + ' · ещё не открыто'}
+                aria-pressed={home ? active : undefined}
+                aria-haspopup={home ? undefined : 'dialog'}
+                onClick={() => (home ? selectFromCollection(home.id) : setPreview(kind))}
               >
-                <Art kind="home" index={i} />
-                <LockKeyhole size={15} />
+                <Art kind="home" index={kind} />
+                <Rarity kind={kind} compact />
+                {amount > 1 && <span className="home-count">×{amount}</span>}
+                {!home ? (
+                  <LockKeyhole size={15} />
+                ) : (
+                  group.some((h) => h.slot !== null) && <Check size={14} />
+                )}
               </button>
-            ),
-          )}
+            )
+          })}
         </div>
       </section>
       {preview !== null && (
-        <Catalogue initial={preview} unlocked={unlocked} close={() => setPreview(null)} />
+        <Catalogue initial={preview} groups={groups} close={() => setPreview(null)} />
       )}
     </div>
   )
@@ -157,11 +228,11 @@ export function City({
 
 function Catalogue({
   initial,
-  unlocked,
+  groups,
   close,
 }: {
   initial: number
-  unlocked: Set<number>
+  groups: House[][]
   close: () => void
 }) {
   const [index, setIndex] = useState(initial)
@@ -204,9 +275,8 @@ function Catalogue({
         </small>
         <h2 id="catalogue-title">{houseNames[index]}</h2>
         <p>
-          {unlocked.has(index)
-            ? 'Уже есть в твоей коллекции.'
-            : 'За каждую пробежку до случайной точки ты получишь один из закрытых домов.'}
+          <Rarity kind={index} />
+          {groups[index].length ? 'В коллекции ×' + groups[index].length : 'Ещё не открыто'}
         </p>
       </div>
     </dialog>
@@ -216,12 +286,14 @@ function Catalogue({
 function TownMap({
   houses,
   selected,
+  source,
   choose,
   busy,
   place,
 }: {
   houses: House[]
   selected?: House
+  source?: Result
   choose: (id: string) => void
   busy: boolean
   place: (id: string, slot: number | null) => void
@@ -262,11 +334,13 @@ function TownMap({
     else if (active == null && taken.size > 5 && available.length) centerMap(available[0])
     else centerMap()
   }, [scale, sceneId])
+  useLayoutEffect(() => setMessage(''), [sceneId])
   useLayoutEffect(() => {
     const canvas = screen.current!
     const before = previous.current
     const draw = cityScene(houses, sceneId, before, canvas)
-    const changed = houses.find((h) => before.some((b) => b.id === h.id && b.slot !== h.slot))
+    const oldSlots = new Map(before.map((h) => [h.id, h.slot]))
+    const changed = houses.find((h) => oldSlots.has(h.id) && oldSlots.get(h.id) !== h.slot)
     if (changed) {
       const slot = changed.slot
       setMessage(
@@ -447,7 +521,11 @@ function TownMap({
       </div>
       <div className="village-help" role="status">
         <span>{message || prompt}</span>
-        <small>Участки открываются вокруг домов. Карту можно двигать.</small>
+        <small>
+          {source
+            ? source.name + ' · ' + finishDate.format(source.ended)
+            : 'Участки открываются вокруг домов. Карту можно двигать.'}
+        </small>
       </div>
     </section>
   )

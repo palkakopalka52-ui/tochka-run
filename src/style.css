@@ -309,8 +309,7 @@ main.wrap {
   flex: none;
 }
 .choices button:hover,
-.secondary:hover,
-.mode-choice:hover {
+.secondary:hover {
   border-color: #ff996c;
   background: #fff9f6;
 }
@@ -452,24 +451,6 @@ body:has(dialog[open]) {
 }
 .map-town svg:last-child {
   margin-left: 3px;
-}
-.mode-btn {
-  bottom: 19px;
-  left: 20px;
-  font-size: 12px;
-  padding: 0 13px;
-  min-height: 36px;
-  border-radius: 10px;
-  color: #555c68;
-}
-.mode-btn i {
-  width: 8px;
-  height: 8px;
-  background: #ff8c26;
-  border-radius: 50%;
-}
-.mode-btn .gps {
-  background: #269e61;
 }
 .zoom,
 .locate,
@@ -673,8 +654,7 @@ body:has(dialog[open]) {
   margin-top: auto;
 }
 .destination,
-.home-detail,
-.mode-choice {
+.home-detail {
   display: flex;
   align-items: center;
   gap: 14px;
@@ -683,7 +663,6 @@ body:has(dialog[open]) {
   border-radius: 14px;
 }
 .destination svg,
-.mode-choice > svg,
 .list > li > svg {
   color: var(--accent);
 }
@@ -775,15 +754,6 @@ dialog::backdrop {
 }
 .dialog-inner .hint {
   font-size: 13px;
-}
-.mode-choice {
-  text-align: left;
-  justify-content: start;
-  background: white;
-  border: 1px solid var(--line);
-}
-.mode-choice small {
-  margin-top: 4px;
 }
 .reward {
   text-align: center;
@@ -1191,12 +1161,6 @@ dialog::backdrop {
   .locate {
     top: calc(50% + 34px);
   }
-  .mode-btn {
-    min-height: 31px;
-    left: 10px;
-    bottom: 19px;
-    font-size: 11px;
-  }
   .credits {
     font-size: 9px;
   }
@@ -1348,21 +1312,12 @@ dialog::backdrop {
     animation: none !important;
   }
 }
-.mode-btn b,
 .stats .h2 small {
   display: inline-flex;
   align-items: center;
   font-size: 12px;
   letter-spacing: 0;
   font-weight: 720;
-}
-.mode-btn b {
-  border-left: 1px solid #d6dae0;
-  padding-left: 9px;
-  color: #313946;
-}
-.mode-btn:hover b {
-  color: #c44108;
 }
 .stats .h2 small {
   vertical-align: middle;
@@ -1505,9 +1460,6 @@ dialog::backdrop {
   .choices button[aria-checked='true'] i {
     border-width: 5px;
   }
-  .mode-btn b {
-    font-size: 11px;
-  }
   .min {
     font-size: 12px;
   }
@@ -1520,7 +1472,6 @@ dialog::backdrop {
     margin-left: -27px !important;
     margin-top: -12px !important;
   }
-  .recording .map-panel .mode-btn,
   .recording .map-panel .zoom {
     display: none;
   }
@@ -1610,7 +1561,6 @@ dialog::backdrop {
     padding: 8px;
   }
 }
-.mode-btn::after,
 .expand::after,
 .locate::after {
   content: '';
@@ -1830,7 +1780,6 @@ dialog::backdrop {
   width: 100%;
 }
 @media (max-width: 760px) {
-  .map-panel.with-route:not(.fullscreen) .mode-btn,
   .map-panel.with-route:not(.fullscreen) .map-town {
     display: none;
   }
@@ -1915,38 +1864,9 @@ dialog::backdrop {
 .guest-totals b {
   font-size: 24px;
 }
-.guest-mode {
-  padding: 12px 14px;
-}
-.guest-mode svg:last-child {
-  margin-left: auto;
-  color: var(--muted);
-}
-.mode-choice[aria-pressed='true'] {
-  border-color: #ffb799;
-  background: #fff6f1;
-}
-.mode-choice span {
-  flex: 1;
-}
-.mode-choice > svg {
-  flex-shrink: 0;
-}
 
 #modal-title:focus {
   outline: none;
-}
-.mode-btn .gps-invite {
-  color: #b43e0b;
-}
-.mode-choice[aria-busy='true'] {
-  opacity: 1;
-  background: #fff6f1;
-  border-color: var(--accent);
-}
-.mode-choice[aria-busy='true'] small {
-  color: #943709;
-  font-weight: 700;
 }
 .start-hint {
   display: flex;
@@ -1971,7 +1891,137 @@ dialog::backdrop {
     margin: 0;
   }
 }
-.source-choice {
-  margin: -6px 0;
+/* Only the map owns pinch gestures. Page zoom remains available elsewhere. */
+.map-panel .map,
+.map-panel .leaflet-container {
+  touch-action: none;
+  overscroll-behavior: contain;
+  -webkit-user-select: none;
+  user-select: none;
+}
+.map-panel .player {
+  width: 48px;
+  height: 48px;
+  contain: layout;
+  transform-origin: 0 0;
+}
+.map-town {
+  max-width: calc(100% - 104px);
+}
+.map-town span {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.town-query {
+  position: relative;
+  display: block;
+}
+.town-query svg {
+  position: absolute;
+  left: 14px;
+  top: 50%;
+  transform: translateY(-50%);
   color: var(--muted);
+}
+.town-query input {
+  margin: 0;
+  width: 100%;
+  padding-left: 42px;
+}
+.town-list {
+  max-height: min(45svh, 400px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+.town-list button {
+  width: 100%;
+  min-height: 48px;
+  text-align: left;
+  justify-content: space-between;
+  padding: 10px 12px;
+  border-bottom: 1px solid var(--line);
+  font-size: 15px;
+}
+.town-list button:is(:hover, [aria-pressed='true']) {
+  color: #b43e0b;
+  background: #fff6f1;
+}
+.town-list button small {
+  font-size: 12px;
+}
+.town-list p {
+  padding: 20px 10px;
+}
+.profile-score,
+.reward-points {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: #a13708;
+  font-size: 15px;
+  font-weight: 700;
+}
+.profile-score b {
+  font-weight: 850;
+  font-size: 19px;
+}
+.profile-score svg {
+  fill: #ffd231;
+  stroke: #9b4d00;
+}
+.reward-points {
+  color: #218353;
+}
+.score-up,
+.score-down {
+  font-weight: 800;
+  white-space: nowrap;
+  margin-left: 4px;
+}
+.score-up {
+  color: #168052;
+}
+.score-down {
+  color: #aa3e22;
+}
+.spin {
+  animation: spin 1s linear infinite;
+}
+@keyframes spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+.control .choices {
+  margin-bottom: 20px;
+}
+.control > .primary {
+  margin-top: auto;
+}
+.start-hint {
+  margin: 0;
+}
+.start-hint button {
+  white-space: nowrap;
+}
+.map-panel .locate {
+  color: #145cce;
+}
+@media (max-width: 760px) {
+  .map-panel:not(.fullscreen) .locate {
+    width: 40px;
+    height: 40px;
+  }
+  .control .choices {
+    margin-bottom: 16px;
+  }
+  .map-panel.with-route:not(.fullscreen) .map-town:not(:disabled) {
+    display: inline-flex;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .spin {
+    animation: none;
+  }
 }

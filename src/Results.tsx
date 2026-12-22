@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import { Flag, MapPinOff, ChevronRight, ChevronLeft, Trophy } from 'lucide-react'
+import { scoreChange } from '../rewards.ts'
 import { levels, monthKey, ranked } from '../shared.ts'
 import type { Metric, Result, Mode, State, Leader } from '../shared.ts'
 import { api, km, len, time, staticDemo } from './client.ts'
@@ -81,19 +82,6 @@ export function Ranking({ profile, mode, state }: { profile: () => void; mode: M
           </button>
         </div>
       </div>
-      <p>
-        {
-          {
-            best: 'Максимальное расстояние по прямой от старта до достигнутой точки.',
-            longest: 'Самый длинный забег от старта до финиша.',
-            runs: 'Количество завершённых забегов к случайным точкам.',
-            total: 'Сумма километров в завершённых случайных забегах.',
-          }[metric]
-        }{' '}
-        {staticDemo
-          ? 'Здесь твои личные результаты по случайным точкам.'
-          : 'В зачёте участвуют только GPS-забеги со случайной целью.'}
-      </p>
       {rows?.length ? (
         <ol className="list">
           {ranked(rows, metric).map((r, i) => (
@@ -101,7 +89,7 @@ export function Ranking({ profile, mode, state }: { profile: () => void; mode: M
               <strong>{staticDemo ? <Trophy aria-label="Личный результат" /> : r.rank}</strong>
               <b>
                 {r.name}
-                {r.me ? ' (ты)' : ''}
+                {r.me && !staticDemo ? ' (ты)' : ''}
               </b>
               <strong>{metric === 'runs' ? r.runs : len(r[metric])}</strong>
             </li>
@@ -119,15 +107,15 @@ export function Ranking({ profile, mode, state }: { profile: () => void; mode: M
           </h2>
         </div>
       )}
-      {(staticDemo || mode === 'demo' || !state.visible) && (
+      {!staticDemo && mode === 'gps' && !state.visible && (
         <button className="secondary" onClick={profile}>
-          {staticDemo ? 'Общий рейтинг' : mode === 'demo' ? 'Перейти к GPS' : 'Настроить участие'}
+          Настроить участие
         </button>
       )}
     </section>
   )
 }
-export function HistoryPage({ state, mode }: { state: State; mode: Mode }) {
+export function HistoryPage({ state }: { state: State }) {
   const [filter, set] = useState('Все')
   const list = state.history
     .filter((r) => r.status === 'done' || r.level !== null)
@@ -142,9 +130,6 @@ export function HistoryPage({ state, mode }: { state: State; mode: Mode }) {
             </button>
           ))}
         </div>
-        <span className="hint">
-          {mode === 'demo' ? 'История симуляций без GPS' : 'Личная история GPS-забегов'}
-        </span>
       </div>
       <ul className="list">
         {list.map((r) => (
@@ -160,6 +145,13 @@ export function HistoryPage({ state, mode }: { state: State; mode: Mode }) {
                   timeZone: 'Europe/Moscow',
                 })}{' '}
                 · {r.level === null ? 'Свой маршрут' : levels[r.level]}
+                {r.level !== null && (
+                  <span className={r.status === 'done' ? 'score-up' : 'score-down'}>
+                    {' '}
+                    {scoreChange(r) > 0 ? '+' : ''}
+                    {scoreChange(r)}
+                  </span>
+                )}
               </small>
             </div>
             <div className="right">
