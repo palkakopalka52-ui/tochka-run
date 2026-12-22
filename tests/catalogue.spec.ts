@@ -23,3 +23,38 @@ test('Дача в каталоге сохраняет чёткую пиксел�
   })
   expect(uniform).toBe(true)
 })
+
+test('Анимация города останавливается под карточкой и по нажатию паузы', async ({ page }) => {
+  await page.addInitScript(() => {
+    const canvas = CanvasRenderingContext2D.prototype
+    const clear = canvas.clearRect
+    canvas.clearRect = function (...args) {
+      if (this.canvas.closest('.scene-plane')) {
+        const node = this.canvas
+        node.dataset.frames = String(Number(node.dataset.frames || 0) + 1)
+      }
+      clear.apply(this, args)
+    }
+  })
+  await page.goto('/#city')
+  const canvas = page.locator('.scene-plane canvas').last()
+  const frames = async () => Number(await canvas.getAttribute('data-frames'))
+  const checkPaused = async () => {
+    const old = await frames()
+    await page.evaluate(async () => {
+      for (let i = 0; i < 6; i++) await new Promise((r) => requestAnimationFrame(r))
+    })
+    expect(await frames()).toBe(old)
+    return old
+  }
+  await expect.poll(frames).toBeGreaterThan(2)
+  await page.getByRole('button', { name: /Посмотреть Дача/ }).click()
+  await expect(page.getByRole('dialog')).toBeVisible()
+  const covered = await checkPaused()
+  await page.getByRole('button', { name: 'Закрыть' }).click()
+  await expect.poll(frames).toBeGreaterThan(covered)
+  await page.getByRole('button', { name: 'Остановить анимацию' }).click()
+  const paused = await checkPaused()
+  await page.getByRole('button', { name: 'Включить анимацию' }).click()
+  await expect.poll(frames).toBeGreaterThan(paused)
+})

@@ -126,7 +126,14 @@ export function City({
 
   return (
     <div className="city-grid" ref={container}>
-      <TownMap houses={houses} selected={selected} choose={choose} busy={busy} place={place} />
+      <TownMap
+        houses={houses}
+        selected={selected}
+        choose={choose}
+        busy={busy}
+        place={place}
+        covered={preview !== null}
+      />
       <section className="panel box collection">
         <h2>
           Коллекция{' '}
@@ -280,12 +287,14 @@ function Catalogue({
 }
 
 function TownMap({
+  covered,
   houses,
   selected,
   choose,
   busy,
   place,
 }: {
+  covered: boolean
   houses: House[]
   selected?: House
   choose: (id: string) => void
@@ -296,6 +305,7 @@ function TownMap({
   const screen = useRef<HTMLCanvasElement>(null)
   const ground = useRef<HTMLCanvasElement>(null)
   const clock = useRef(0)
+  const scene = useRef<{ draw: ReturnType<typeof cityScene>; elapsed: number } | null>(null)
   const resetView = useRef(false)
   const previous = useRef(houses)
   const [zoom, setZoom] = useState(0)
@@ -356,21 +366,27 @@ function TownMap({
       }
     }
     previous.current = houses
-    draw(clock.current, paused ? 2 : 0)
-    if (paused) return
+    const elapsed = paused ? 2 : 0
+    scene.current = { draw, elapsed }
+    draw(clock.current, elapsed)
+  }, [houses, sceneId])
+  // Opening a card or pausing traffic should not build the city from scratch.
+  useLayoutEffect(() => {
+    if (paused || covered) return
+    const canvas = screen.current!
     let frame = 0,
       last = 0,
-      next = 0,
-      elapsed = 0
+      next = 0
     function paint(ms: number) {
       // Cap high-refresh displays at 60 fps. Keep the fractional remainder
       // so small RAF scheduling variations do not halve the actual rate.
       const dt = ms - last
       if (ms + 0.5 >= next) {
         const delta = last ? Math.min(dt, 75) / 1000 : 0
-        elapsed += delta
+        const current = scene.current!
+        current.elapsed += delta
         clock.current += delta
-        draw(clock.current, elapsed)
+        current.draw(clock.current, current.elapsed)
         last = ms
         next = Math.max(next + 1000 / 60, ms + 1000 / 120)
       }
@@ -386,7 +402,7 @@ function TownMap({
       observer.disconnect()
       cancelAnimationFrame(frame)
     }
-  }, [houses, sceneId, paused])
+  }, [covered, paused])
   useLayoutEffect(() => {
     if (!message) return
     const timer = setTimeout(() => setMessage(''), 3000)
