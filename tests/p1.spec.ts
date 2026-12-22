@@ -89,7 +89,7 @@ test('P1 · две вкладки получают одну цель, GPS-фин
     expect(run.level).toBe(0)
     expect(run.start).toEqual(center)
     expect(run.radius).toBeGreaterThanOrEqual(500)
-    expect(run.radius).toBeLessThanOrEqual(2000)
+    expect(run.radius).toBeLessThanOrEqual(1000)
     expect(run.plan!.meters).toBeGreaterThan(0)
     const second = await action(other, 'Получить точку')
     expect(second.active).toEqual(run)

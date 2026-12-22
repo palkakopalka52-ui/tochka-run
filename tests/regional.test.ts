@@ -26,7 +26,7 @@ function tileFixture() {
     layer.writeBytesField(2, feature.finish())
     tile.writeBytesField(3, layer.finish())
   }
-  layer('transportation', 'minor', 'Улица', 2, [9, 600, 4000, 18, 2800, 599, 2800, 600])
+  layer('transportation', 'minor', 'Улица', 2, [9, 100, 4000, 26, 500, 0, 2800, 599, 2800, 600])
   layer('poi', 'park', 'Тестовый парк', 1, [9, 6200, 4000])
   return new Uint8Array(tile.finish())
 }
@@ -59,6 +59,7 @@ test('Маршрут проходит по изгибу улицы. Сервис
   const { goal, plan } = await regionalDraw(start, 0)
   assert.match(goal.name, /Тестовый парк/)
   assert.ok(distance(goal, end) < 1)
+  assert.ok(distance(start, goal) >= 500 && distance(start, goal) <= 1000)
   assert.ok(plan.meters > distance(start, end) + 10)
   assert.ok(plan.path.length >= 3)
   const custom = await regionalRoute(start, [end], true)
@@ -69,6 +70,14 @@ test('Маршрут проходит по изгибу улицы. Сервис
   await assert.rejects(regionalDraw(distant, 0), /Нет доступного пути/)
   const simulation = await regionalDraw(distant, 0, true)
   assert.ok(distance(distant, simulation.plan.path[0]) > 95)
+  assert.ok(distance(simulation.plan.path[0], simulation.goal) <= 1000)
+  // Only the start changes. The same park is now just over 1 km away.
+  const farther = position(50)
+  assert.ok(distance(farther, end) > 1000)
+  await assert.rejects(regionalDraw(farther, 0), /Нет доступного пути/)
+  const medium = await regionalDraw(farther, 1)
+  assert.ok(distance(medium.goal, end) < 1)
+  assert.ok(distance(farther, medium.goal) <= 4000)
 })
 test('Маршруты исключают закрытые участки, магистрали и проезды к гаражам', () => {
   assert.equal(footCost({ class: 'motorway' }), 0)

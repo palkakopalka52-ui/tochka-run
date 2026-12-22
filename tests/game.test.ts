@@ -1,4 +1,5 @@
 import { openSlots, plots } from '../town.ts'
+import { candidates } from '../challenges.ts'
 import { profileScore } from '../rewards.ts'
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
@@ -40,6 +41,14 @@ function track(run: Active) {
   samples.push({ ...p, time: time + 10000, accuracy: 4 })
   return samples
 }
+test('Радиусы и число доступных финишей из центра Ростова', () => {
+  assert.equal(minimum, 500)
+  assert.deepEqual(limits, [1000, 4000, 7000, Infinity])
+  assert.deepEqual(
+    limits.map((_, level) => candidates(start, level).length),
+    [10, 35, 49, 52],
+  )
+})
 test('SC-001: 1000 выдач соблюдают границы', () => {
   for (let i = 0; i < 1000; i++) {
     const d = distance(start, choose(start, i % 4))

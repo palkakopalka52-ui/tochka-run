@@ -285,7 +285,9 @@ export async function regionalDraw(
   if (!Number.isInteger(level) || level < 0 || level > 3) throw new Problem('Выбери радиус.')
   const upper = level === 3 ? 16000 : limits[level]
   const angle = Math.random() * 2 * Math.PI
-  const meters = Math.min(upper, 37000 * Math.cos(start.lat * radians)) * (0.45 + 0.5 * Math.random())
+  const reach = Math.min(upper, 37000 * Math.cos(start.lat * radians))
+  const lower = Math.max(minimum, 0.45 * reach)
+  const meters = lower + (0.95 * reach - lower) * Math.random()
   const target = {
     lat: start.lat + (Math.cos(angle) * meters) / 111195,
     lon: start.lon + (Math.sin(angle) * meters) / (111195 * Math.cos(start.lat * radians)),

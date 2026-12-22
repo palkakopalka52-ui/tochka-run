@@ -223,7 +223,7 @@ try {
   const { start, points, plan: walk, radius } = gps.active
   assert.deepEqual(start, { lat: 47.227394, lon: 39.749168 })
   assert(distance(start, walk.path[0]) < 1)
-  assert(radius >= 500 && radius <= 2000)
+  assert(radius >= 500 && radius <= 1000)
   assert.equal(Math.round(distance(start, points[0])), radius)
   await page.reload()
   await ready()

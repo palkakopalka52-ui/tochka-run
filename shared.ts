@@ -31,7 +31,7 @@ export type Leader = {
 }
 export type Metric = 'best' | 'longest' | 'total' | 'runs'
 export const levels = ['Лёгкий', 'Средний', 'Сложный', 'Весь город']
-export const limits = [2000, 5000, 10000, Infinity]
+export const limits = [1000, 4000, 7000, Infinity]
 export const minimum = 500
 export const center = { lat: 47.222, lon: 39.715 }
 export const houseNames = [

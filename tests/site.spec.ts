@@ -10,7 +10,7 @@ test('Точка переживает перезагрузку, отказ по�
   page.on('pageerror', (e) => errors.push(e.message))
   await init(page)
   await page.getByRole('radio', { name: /Средний/ }).click()
-  await expect(page.locator('.radius')).toHaveText('5 км')
+  await expect(page.locator('.radius')).toHaveText('4 км')
   await click(page, 'Получить точку')
   const target = await page.locator('.destination b').innerText()
   await page.reload()
