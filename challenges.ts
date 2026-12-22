@@ -1,8 +1,7 @@
 import places from './data/places.json' with { type: 'json' }
-import { distance, houseNames, limits, minimum, Problem } from './shared.ts'
-import type { Point } from './shared.ts'
+import { distance, limits, minimum, Problem } from './shared.ts'
+import type { House, Point } from './shared.ts'
 import { openSlots } from './town.ts'
-import type { House } from './shared.ts'
 
 export const noPath = 'Путь по улицам не найден. Выбери точку ближе к тротуару или дорожке.'
 export function candidates(start: Point, level: number) {
@@ -21,10 +20,4 @@ export function checkPlot(houses: House[], id: string, slot: number | null) {
   if (occupied.includes(slot)) throw new Problem('Участок уже занят.', 409)
   if (!openSlots(occupied).includes(slot))
     throw new Problem('Этот участок пока закрыт. Поставь дом ближе к кварталу.')
-}
-export function kinds(houses: House[]) {
-  const all = houseNames.map((_, i) => i)
-  const owned = new Set(houses.map((h) => h.kind))
-  const left = all.filter((i) => !owned.has(i))
-  return left.length ? left : all
 }

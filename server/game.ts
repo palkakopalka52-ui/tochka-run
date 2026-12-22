@@ -1,7 +1,8 @@
 import { DatabaseSync } from 'node:sqlite'
 import { randomInt, randomUUID } from 'node:crypto'
 import { z } from 'zod'
-import { candidates, checkPlot, kinds, noPath } from '../challenges.ts'
+import { candidates, checkPlot, noPath } from '../challenges.ts'
+import { rewardKind } from '../rewards.ts'
 import { walk } from './walk.ts'
 import { center, checkTrack, inArea, lengthFrom, Problem } from '../shared.ts'
 import type { Active, House, Leader, Mode, Point, Result, State } from '../shared.ts'
@@ -244,11 +245,9 @@ export class Game {
           meters = result.meters
           seconds = result.seconds
           if (active.level !== null) {
-            const choices = kinds(houses)
-            const kind = choices[randomInt(choices.length)]
             this.db
               .prepare('INSERT INTO homes VALUES(?,?,?,?,?,NULL)')
-              .run(randomUUID(), owner, mode, active.id, kind)
+              .run(randomUUID(), owner, mode, active.id, rewardKind())
           }
         }
         this.db

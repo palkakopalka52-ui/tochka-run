@@ -1,6 +1,7 @@
 import { center, checkTrack, inArea, lengthFrom, monthKey, precise } from '../shared.ts'
 import type { State, Point, WalkingRoute, Run, Leader, Mode, Sample } from '../shared.ts'
-import { candidates, checkPlot, kinds, noPath } from '../challenges.ts'
+import { rewardKind } from '../rewards.ts'
+import { candidates, checkPlot, noPath } from '../challenges.ts'
 
 const legacyKey = 'tochka-run:demo-v1'
 const key = 'tochka-run:local-v2'
@@ -160,8 +161,7 @@ async function change(s: State, a: Input, mode: Mode) {
         status: finished ? 'done' : 'declined',
       })
       if (finished && level !== null) {
-        const bag = kinds(s.houses)
-        s.houses.unshift({ id: randomId(), runId: id, kind: bag[pick(bag.length)], slot: null })
+        s.houses.unshift({ id: randomId(), runId: id, kind: rewardKind(), slot: null })
       }
       s.active = null
       break
