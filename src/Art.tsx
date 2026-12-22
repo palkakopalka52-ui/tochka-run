@@ -280,7 +280,7 @@ function scene(c: C, homes: House[]) {
       f(x - 4, 82, 8, 8, '#ffdc87')
       c.save()
       c.translate(x, 84)
-      c.scale(1.48, 1.48)
+      c.scale(1.5, 1.5)
       house(c, 0, 0, homes[i].kind)
       c.restore()
     }
@@ -431,10 +431,11 @@ function avatar(c: C) {
     },
   )
 }
+const noHomes: House[] = []
 export function Art({
   kind = 'icon',
   index = 0,
-  homes = [],
+  homes = noHomes,
 }: {
   kind?: 'icon' | 'banner' | 'home' | 'avatar' | 'runner' | 'postcard'
   index?: number
@@ -454,8 +455,13 @@ export function Art({
               ? 44
               : 32
   const h = kind === 'postcard' ? 88 : kind === 'banner' ? 104 : kind === 'runner' ? 24 : w
+  // The postcard and banner draw houses at 1.5×. With two backing pixels per
+  // world unit every source pixel occupies an exact 3×3 square, even at eaves.
+  const scale = kind === 'postcard' || kind === 'banner' ? 2 : 1
   useLayoutEffect(() => {
     const c = ref.current!.getContext('2d')!
+    c.setTransform(scale, 0, 0, scale, 0, 0)
+    c.imageSmoothingEnabled = false
     c.clearRect(0, 0, w, h)
     if (kind === 'banner') scene(c, homes)
     else if (kind === 'postcard') postcard(c, index)
@@ -463,14 +469,14 @@ export function Art({
     else if (kind === 'avatar') avatar(c)
     else if (kind === 'runner') runner(c)
     else icon(c, index)
-  }, [kind, index, homes, w, h])
+  }, [kind, index, homes, w, h, scale])
   return (
     <canvas
       aria-hidden="true"
       ref={ref}
       className={'pixel ' + kind}
-      width={w}
-      height={h}
+      width={w * scale}
+      height={h * scale}
       title={kind === 'home' ? houseNames[index] : undefined}
     />
   )
