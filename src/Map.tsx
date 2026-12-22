@@ -3,6 +3,7 @@ import L from 'leaflet'
 import 'leaflet/dist/leaflet.css'
 import {
   Crosshair,
+  MapPinHouse,
   Undo2,
   Minus,
   Plus,
@@ -14,7 +15,7 @@ import {
   LoaderCircle,
 } from 'lucide-react'
 import { len } from './client.ts'
-import { inArea, center, limits, minimum, distance, precise } from '../shared.ts'
+import { inArea, limits, minimum, distance, precise } from '../shared.ts'
 import type { Point, Sample, Active, WalkingRoute } from '../shared.ts'
 import { Art } from './Art.tsx'
 
@@ -181,6 +182,8 @@ type Props = {
   custom: boolean
   points: Point[]
   town: string
+  simulation: boolean
+  centerRequest: number
   locating: boolean
   disabled: boolean
   focus?: Point
@@ -214,6 +217,8 @@ export function RunMap({
   custom,
   points,
   town,
+  simulation,
+  centerRequest,
   locating,
   disabled,
   focus,
@@ -251,7 +256,8 @@ export function RunMap({
       r = limits[level]
     if (active || (custom && points.length)) {
       map.fitBounds(L.latLngBounds([p, ...route.map(xy), ...(plan?.path ?? []).map(xy)]), {
-        padding: [Math.min(65, x * 0.16), Math.min(78, y * 0.27)],
+        paddingTopLeft: [Math.min(65, x * 0.16), Math.min(78, Math.max(42, y * 0.27))],
+        paddingBottomRight: [Math.min(65, x * 0.16), Math.min(78, y * 0.27)],
         maxZoom: 15,
         animate: false,
       })
@@ -290,7 +296,7 @@ export function RunMap({
       markerZoomAnimation: false,
       scrollWheelZoom: false,
     })
-    m.setView(xy(center), 13)
+    m.setView(xy(start), 13)
     m.getPane('tilePane')!.append(base.current!)
     const ro = new ResizeObserver(() => {
       m.invalidateSize({ pan: false })
@@ -386,6 +392,7 @@ export function RunMap({
     map,
     local,
     full,
+    centerRequest,
     active?.id,
     level,
     start.lat,
@@ -524,6 +531,13 @@ export function RunMap({
     window.addEventListener('keydown', esc)
     return () => window.removeEventListener('keydown', esc)
   }, [])
+  const positionLabel = locating
+    ? 'Отменить поиск'
+    : active
+      ? 'Приблизить бегуна'
+      : simulation
+        ? 'В центр города'
+        : 'Где я'
   return (
     <section
       aria-label={'Карта · ' + town}
@@ -540,13 +554,19 @@ export function RunMap({
       <div ref={player} className="player">
         <Art kind="runner" />
       </div>
-      {!active && (
-        <button className="map-town floating" disabled={disabled} onClick={location}>
-          <MapPin size={18} />
-          <span>{town}</span>
-          <ChevronDown size={16} />
-        </button>
-      )}
+      {!active &&
+        (simulation ? (
+          <button className="map-town floating" disabled={disabled} onClick={location}>
+            <MapPin size={18} />
+            <span>{town}</span>
+            <ChevronDown size={16} />
+          </button>
+        ) : (
+          <div className="map-town floating current-town">
+            <MapPin size={18} />
+            <span>{town}</span>
+          </div>
+        ))}
       <button
         className="floating expand"
         aria-label={full ? 'Свернуть карту' : 'Развернуть карту'}
@@ -564,12 +584,24 @@ export function RunMap({
       </div>
       <button
         className="floating locate"
-        aria-label={locating ? 'Отменить поиск' : active ? 'Приблизить бегуна' : 'Где я'}
-        title={active ? 'Приблизить бегуна' : 'Определить местоположение'}
+        aria-label={positionLabel}
+        title={positionLabel}
         disabled={disabled && !locating}
-        onClick={() => (active ? map?.setView(xy(here), 16, { animate: false }) : locate())}
+        onClick={() => {
+          if (locating) locate()
+          else if (active) map?.setView(xy(here), 16, { animate: false })
+          else if (simulation && (custom || level === 3)) map?.setView(xy(start), 14, { animate: false })
+          else if (simulation) view()
+          else locate()
+        }}
       >
-        {locating ? <LoaderCircle className="spin" /> : <LocateFixed />}
+        {locating ? (
+          <LoaderCircle className="spin" />
+        ) : simulation && !active ? (
+          <MapPinHouse />
+        ) : (
+          <LocateFixed />
+        )}
       </button>
       {custom && <Crosshair className="center-target" size={22} />}
       {!error && !loaded && (

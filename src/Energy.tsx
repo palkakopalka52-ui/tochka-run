@@ -29,13 +29,13 @@ export function Energy({
         )}
         <div>
           <small>
-            <Flame size={16} /> Расход энергии
+            <Flame size={16} /> Калории
           </small>
           <b>≈ {Math.round((kg * meters) / 1000).toLocaleString('ru-RU')} ккал</b>
         </div>
       </div>
       <button className="edit-weight" onClick={() => edit(!editing)} aria-expanded={editing}>
-        {weight === null ? 'Пример для ' : 'Расчёт для '}
+        <span className="weight-prefix">{weight === null ? 'Пример для' : 'Расчёт для'}</span>{' '}
         {kg.toLocaleString('ru-RU')} кг <Pencil size={13} />
       </button>
       {editing && (
@@ -66,10 +66,7 @@ export function Energy({
               <Check size={18} />
             </button>
           </div>
-          <small>
-            Грубая оценка для бега по ровной поверхности. Темп и рельеф влияют на расход. Вес остаётся в
-            памяти вкладки до перезагрузки. Очисти поле для возврата к примеру.
-          </small>
+          <small>Оценка для ровной местности. Вес сбросится при перезагрузке.</small>
         </form>
       )}
     </div>

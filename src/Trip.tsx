@@ -29,12 +29,14 @@ export function Trip({ active, mode, tr, busy, show, finish, clearError, setting
         : 0
   return (
     <div className="trip">
-      <div className="row">
-        <h1>{recording ? 'Пробежка' : 'Точка выбрана'}</h1>
-        <button aria-label="Правила" className="plain" onClick={() => show('help')}>
-          <CircleHelp size={21} />
-        </button>
-      </div>
+      {recording && (
+        <div className="row">
+          <h1>{mode === 'demo' ? 'Симуляция' : 'Пробежка'}</h1>
+          <button aria-label="Правила" className="plain" onClick={() => show('help')}>
+            <CircleHelp size={21} />
+          </button>
+        </div>
+      )}
       <div className="destination">
         <MapPin />
         <div>
@@ -52,8 +54,10 @@ export function Trip({ active, mode, tr, busy, show, finish, clearError, setting
             <span>
               {len(remain)}
               <small>
-                до точки {Math.min(tr.next + 1, active.points.length)}{' '}
-                {mode === 'gps' ? 'по прямой' : ''}
+                {active.points.length === 1
+                  ? 'до финиша'
+                  : 'до точки ' + Math.min(tr.next + 1, active.points.length)}
+                {mode === 'gps' ? ' по прямой' : ''}
               </small>
             </span>
             <span>
@@ -62,7 +66,7 @@ export function Trip({ active, mode, tr, busy, show, finish, clearError, setting
             </span>
             <span>
               {time(tr.seconds)}
-              <small>время</small>
+              <small>{mode === 'demo' ? 'расчётное время' : 'время'}</small>
             </span>
           </div>
           <Energy meters={tr.meters} settings={settings} />
@@ -81,7 +85,7 @@ export function Trip({ active, mode, tr, busy, show, finish, clearError, setting
             {tr.frozen ? 'Повторить отправку' : mode === 'demo' ? 'Сразу к финишу' : 'Финишировать'}
           </button>
           <button className="secondary" onClick={() => show('stop')}>
-            <Square size={16} /> Остановить запись
+            <Square size={16} /> {mode === 'demo' ? 'Остановить симуляцию' : 'Остановить запись'}
           </button>
         </>
       ) : (
@@ -94,6 +98,7 @@ export function Trip({ active, mode, tr, busy, show, finish, clearError, setting
           )}
           <button
             className="primary"
+            disabled={busy}
             onClick={() => {
               clearError()
               window.scrollTo(0, 0)
@@ -105,13 +110,15 @@ export function Trip({ active, mode, tr, busy, show, finish, clearError, setting
           </button>
         </>
       )}
-      <button
-        className="textbtn"
-        disabled={busy}
-        onClick={() => show(active.level === null ? 'cancel' : 'decline')}
-      >
-        {active.level === null ? 'Отменить маршрут' : 'Отказаться от точки'}
-      </button>
+      {!recording && (
+        <button
+          className="textbtn"
+          disabled={busy}
+          onClick={() => show(active.level === null ? 'cancel' : 'decline')}
+        >
+          {active.level === null ? 'Отменить маршрут' : 'Отказаться от точки'}
+        </button>
+      )}
       {!recording && mode === 'gps' && (
         <p className="trip-tip">Стартуй в пределах 50 м от метки. Проверяй переходы на месте.</p>
       )}

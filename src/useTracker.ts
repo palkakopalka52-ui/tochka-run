@@ -15,15 +15,14 @@ import { checkTelegramGPS, isForeground, telegramFix, telegramGPS, LocationTimeo
 const options: PositionOptions = { enableHighAccuracy: true, maximumAge: 0, timeout: 15000 }
 const locationError = (code: number) =>
   code === 1
-    ? 'Разреши доступ к геолокации или выбери город на карте для симуляции.'
+    ? 'Разреши доступ к геолокации в браузере.'
     : code === 3
       ? 'Не дождались GPS. Проверь сигнал и попробуй снова.'
       : 'Не удалось определить местоположение. Проверь GPS.'
 function getGPS() {
   if (globalThis.isSecureContext === false)
     throw new Error('Для GPS открой сайт по HTTPS или на localhost.')
-  if (!navigator.geolocation)
-    throw new Error('Геолокация недоступна. Для симуляции выбери город на карте.')
+  if (!navigator.geolocation) throw new Error('Геолокация недоступна.')
   return navigator.geolocation
 }
 export type StartFix = { point: Point; accuracy: number; received: number; previewOnly: boolean }
@@ -44,7 +43,7 @@ export async function locate(
       let received = false
       const finish = () => {
         if (!received) return reject(Error(locationError(3)))
-        if (!best) return reject(Error('Координаты недоступны. Выбери город на карте.'))
+        if (!best) return reject(Error('Координаты недоступны.'))
         if (best.previewOnly && policy === 'ranked') {
           return reject(
             Error(
@@ -203,6 +202,7 @@ function follow(
 }
 
 type Reading = {
+  complete?: boolean
   running: boolean
   frozen: boolean
   samples: Sample[]
@@ -282,6 +282,7 @@ export function useTracker(active: Active | null, mode: Mode, viaTelegram: boole
         setReading((r) => ({
           ...r,
           meters,
+          complete: ratio === 1,
           seconds: Math.round(meters * 0.36),
           next:
             run.plan?.ends.filter((m) => m <= meters).length ?? Math.floor(ratio * run.points.length),

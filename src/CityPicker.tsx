@@ -53,7 +53,6 @@ export function CityPicker({
         )}
         {!matches.length && <p>Город не найден</p>}
       </div>
-      <small>Симуляция со старта в центре города.</small>
     </>
   )
 }

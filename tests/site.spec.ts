@@ -153,7 +153,7 @@ test('Управление клавиатурой, отказ GPS и возвр�
   await page.getByRole('radio', { name: /Лёгкий/ }).focus()
   await page.keyboard.press('ArrowDown')
   await expect(page.getByRole('radio', { name: /Средний/ })).toBeChecked()
-  await click(page, 'Где я')
+  await click(page, 'С GPS')
   await expect(page.getByRole('alert')).toBeVisible()
   await click(page, 'Ростов-на-Дону')
   await page.getByLabel('Поиск города').fill('Ростов-на-Дону')
@@ -168,6 +168,7 @@ test('Управление клавиатурой, отказ GPS и возвр�
 test('На первом экране видна вся кнопка действия, включая маленькие телефоны', async ({ page }) => {
   await init(page)
   for (const [width, height] of [
+    [320, 568],
     [360, 640],
     [375, 667],
     [390, 844],
@@ -201,6 +202,7 @@ test('Путь по улицам, старт и быстрый финиш вид
   await page.reload()
   await expect(page.locator('.edit-weight')).toContainText('70 кг')
   const widths = [
+    [320, 568],
     [360, 640],
     [375, 667],
     [390, 844],

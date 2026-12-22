@@ -14,14 +14,14 @@ export function Welcome({ close, start }: { close: () => void; start: () => void
       </div>
       <p>Беги к случайной точке, зарабатывай очки и строй свой город.</p>
       <small>
-        Демоверсия сохраняет прогресс на устройстве. Данные района загружаются из OpenStreetMap и
-        OpenFreeMap.
+        Демоверсия. Прогресс хранится на этом устройстве отдельно для пробежек и симуляций. Карта района
+        загружается из OpenStreetMap и OpenFreeMap.
       </small>
       <button className="primary" onClick={start}>
         Начать с геолокацией
       </button>
       <button className="textbtn" onClick={close}>
-        Без геолокации
+        Симуляция без GPS
       </button>
     </>
   )

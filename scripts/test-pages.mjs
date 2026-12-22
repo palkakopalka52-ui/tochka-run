@@ -77,7 +77,7 @@ try {
   const read = () => page.evaluate(() => JSON.parse(localStorage.getItem('tochka-run:local-v2')))
   const noDemo = async () => assert.doesNotMatch(await page.locator('body').innerText(), /демо/i)
   assert.match(await page.getByRole('dialog').innerText(), /демоверсия/i)
-  await click('Без геолокации')
+  await click('Симуляция без GPS')
   await noDemo()
   await click('Профиль')
   assert.deepEqual(await page.locator('.guest-totals b').allTextContents(), ['0', '0', '0'])
@@ -163,7 +163,13 @@ try {
   assert.match(await page.locator('.town-list button').first().innerText(), /Казань/)
   assert.deepEqual(await page.evaluate(() => window.bridge), ['web_app_ready', 'web_app_expand'])
   await click('Закрыть')
-  const ask = () => click('Где я')
+  const ask = async () =>
+    click(
+      (await page.getByRole('button', { name: 'С GPS', exact: true }).getAttribute('aria-pressed')) ===
+        'true'
+        ? 'Где я'
+        : 'С GPS',
+    )
   await page.evaluate(() => {
     window.denied = true
   })
