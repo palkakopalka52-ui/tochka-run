@@ -1,6 +1,7 @@
 import { house, tree } from './Art.tsx'
 import { box, oval, random } from './pixel.ts'
 import { pedestrian, cyclist } from './residents.ts'
+import { drive } from './traffic.ts'
 import { plots, openSlots } from '../town.ts'
 import type { House } from '../shared.ts'
 
@@ -52,11 +53,18 @@ function circuits(edges: Road[]) {
   while (pending.length) {
     const first = pending.pop()!
     const route = [first.a]
-    let next = first.b
+    let prev = first.a,
+      next = first.b
     while (pointId(next) !== pointId(first.a)) {
-      const index = pending.findIndex((e) => pointId(e.a) === pointId(next))
+      // At diagonal neighbours keep right, avoiding two cars crossing at a shared corner.
+      const exits = pending.filter((e) => pointId(e.a) === pointId(next))
+      const turn = exits.find(
+        ({ b }) => (next.x - prev.x) * (b.y - next.y) > (next.y - prev.y) * (b.x - next.x),
+      )
+      const index = pending.indexOf(turn ?? exits[0])
       if (index < 0) break
       route.push(next)
+      prev = next
       next = pending.splice(index, 1)[0].b
     }
     routes.push(route)
@@ -106,6 +114,24 @@ function flower(c: C, x: number, y: number, col: string) {
   box(c, x, y, 1, 1, '#ffb934')
 }
 
+// Round transitions where adjacent park contours meet.
+function soften(values: number[]) {
+  const smooth = (line: number[]) =>
+    line.map((_, x) => {
+      let sum = 0
+      for (let i = -28; i <= 28; i++) sum += line[Math.max(0, Math.min(line.length - 1, x + i))]
+      return sum / 57
+    })
+  return smooth(smooth(values))
+}
+function riverWidth(x: number) {
+  return 46 + Math.round(9 * Math.sin(x / 49))
+}
+function level(values: number[], x: number) {
+  const i = Math.floor(x)
+  return values[i] + ((values[i + 1] ?? values[i]) - values[i]) * (x - i)
+}
+
 // The promenade follows the furthest developed lot. Expansions leave the river navigable.
 function bank(available: number[]) {
   const edge = Array.from({ length: width }, (_, x) => {
@@ -114,12 +140,13 @@ function bank(available: number[]) {
   })
   for (const id of available) {
     const p = sites[id]
-    for (let d = -107; d <= 107; d++) {
-      const x = p.x + d
-      edge[x] = Math.max(edge[x], p.y + 55 - Math.abs(d) * 0.46)
+    // Each block adds one broad arc. Nearby blocks merge into a single bend.
+    for (let x = 0; x < width; x++) {
+      const d = x - p.x
+      edge[x] = Math.max(edge[x], p.y + 58 - d * d * 0.0016)
     }
   }
-  return edge.map((y) => Math.round(y))
+  return soften(edge)
 }
 
 // Leave space above the northernmost rooftops as neighbourhoods expand.
@@ -130,9 +157,9 @@ function trail(available: number[]) {
   )
   for (const id of available) {
     const p = sites[id]
-    for (let i = -85; i <= 85; i++) y[p.x + i] = Math.min(y[p.x + i], p.y - 51 + Math.abs(i) * 0.46)
+    for (let x = 0; x < width; x++) y[x] = Math.min(y[x], p.y - 56 + (p.x - x) ** 2 * 0.0018)
   }
-  return y.map(Math.round)
+  return soften(y)
 }
 
 function park(c: C, available: number[], shore: number[], track: number[]) {
@@ -157,7 +184,7 @@ function park(c: C, available: number[], shore: number[], track: number[]) {
   }
   for (let x = 0; x < width; x++) {
     const y = shore[x]
-    const depth = 46 + Math.round(9 * Math.sin(x / 49))
+    const depth = riverWidth(x)
     box(c, x, y - 3, 1, depth + 7, '#77b150')
     box(c, x, y, 1, depth, '#d89759')
     box(c, x, y + 1, 1, depth - 1, '#ffe09a')
@@ -176,6 +203,15 @@ function park(c: C, available: number[], shore: number[], track: number[]) {
     oval(c, x - 1, y - 1, 3, 1, '#a8cd4a')
     box(c, x, y - 3, 2, 2, '#fff6ee')
   }
+  const foot = shore[bridgeX] + riverWidth(bridgeX) + 2
+  const trailX = (y: number) => bridgeX - 34 * (1 - Math.cos((y - foot) / 28))
+  for (let y = Math.floor(foot); y < height; y++) {
+    const x = trailX(y)
+    box(c, x - 9, y, 19, 1, '#73a144')
+    box(c, x - 8, y, 17, 1, '#cb8f48')
+    box(c, x - 7, y, 15, 1, '#ffdb8d')
+    if (y % 3 === 0) box(c, x - 5 + rand(8), y, 3, 1, '#eebe70')
+  }
   const free = new Set(available)
   // Group trees into groves and leave a few wildflower clearings.
   const woods: Spot[] = []
@@ -183,7 +219,8 @@ function park(c: C, available: number[], shore: number[], track: number[]) {
     for (let x = 5; x < width; x += 10) {
       const u = x + rand(10) - 5,
         v = y + rand(8)
-      if (v > shore[u] - 29 && v < shore[u] + 63) continue
+      if (v > shore[u] - 29 && v < shore[u] + 71) continue
+      if (v > foot - 8 && Math.abs(u - trailX(v - 10)) < 29) continue
       if (v > track[u] - 8 && v < track[u] + 25) continue
       if (rng() > 0.48 + 0.25 * Math.sin(u / 24 + v / 61) + 0.14 * Math.sin(v / 19)) continue
       if (
@@ -263,19 +300,40 @@ function park(c: C, available: number[], shore: number[], track: number[]) {
     }
   }
   promenade(c, shore)
-  // Wooden jetty with mooring posts.
-  const x = centre.x + 98,
-    y = shore[x]
-  for (let j = 0; j < 10; j++) {
-    box(c, x - 6, y - 5 + j * 3, 14, 4, '#80513d')
-    box(c, x - 6, y - 5 + j * 3, 13, 2, j % 2 ? '#f4b76c' : '#d68440')
-    box(c, x - 6, y - 5 + j * 3, 13, 1, '#ffe39e')
+}
+
+// Keep the full deck above both the animated water and the moving ducks.
+const bridgeX = centre.x + 98
+function footbridge(shore: number[]) {
+  const x = bridgeX
+  const y = Math.floor(shore[x]) - 5
+  const length =
+    Math.max(...shore.slice(x - 10, x + 11).map((v, i) => Math.ceil(v) + riverWidth(x - 10 + i))) - y + 7
+  const deck = document.createElement('canvas')
+  deck.width = 27
+  deck.height = length + 18
+  const c = deck.getContext('2d')!
+  c.translate(12, 9)
+  box(c, -6, 6, 20, length - 6, '#14446655')
+  box(c, -9, 0, 19, length, '#653e37')
+  for (let j = 0; j < length - 1; j += 3) {
+    box(c, -8, j, 17, 2, j % 2 ? '#e69a54' : '#f6b263')
+    box(c, -8, j, 17, 1, '#ffde91')
+    box(c, (j % 7) - 5, j, 4, 1, '#ffefb8')
+    for (const edge of [-6, 6]) box(c, edge, j + 1, 1, 1, '#905539')
   }
-  for (const u of [-7, 6])
-    for (const v of [3, 20]) {
-      box(c, x + u, y + v - 3, 3, 7, '#88442c')
-      box(c, x + u, y + v - 4, 3, 2, '#ffd595')
+  for (const u of [-9, 8]) {
+    box(c, u, -4, 2, length, '#6d4031')
+    box(c, u, -4, 1, length, '#ffd77e')
+    for (let i = 0; i < 5; i++) {
+      const v = Math.floor((i * (length - 2)) / 4)
+      box(c, u - 1, v - 7, 4, 9, '#69423c')
+      box(c, u, v - 6, 2, 7, '#ad6237')
+      box(c, u - 1, v - 8, 4, 2, '#633b36')
+      box(c, u, v - 8, 2, 2, '#ffd795')
     }
+  }
+  return (ctx: C) => ctx.drawImage(deck, x - 12, y - 9)
 }
 
 // Two-way cycle track and footpath follow the same bank as the river.
@@ -325,36 +383,74 @@ function alongBank(c: C, shore: number[], t: number) {
   for (const direction of [-1, 1]) {
     for (let i = 0; i < 3; i++) {
       const shift = (i * width) / 3 + (direction === 1 ? 83 : 240)
-      const x = Math.floor((shift + ((t * 21 * direction) % width) + width) % width)
-      cyclist(c, x, shore[x] - 19 + 3 * direction, direction, t * 8 + i, i + (direction === 1 ? 0 : 2))
+      const x = (shift + ((t * 23 * direction) % width) + width) % width
+      const incline = (level(shore, Math.min(width - 1, x + 5)) - level(shore, Math.max(0, x - 5))) / 10
+      cyclist(
+        c,
+        x,
+        level(shore, x) - 19 + 3 * direction,
+        direction,
+        t * 8 + i,
+        i + (direction === 1 ? 0 : 2),
+        incline,
+      )
     }
   }
   for (let i = 0; i < 10; i++) {
     const direction = i % 2 ? 1 : -1
-    const x = Math.floor(((i * width) / 10 + ((direction * t * 7) % width) + width) % width)
-    pedestrian(c, x, shore[x] - 7 + direction * 2, direction, t * 6 + i, i)
+    const x = ((i * width) / 10 + ((direction * t * 9) % width) + width) % width
+    pedestrian(c, x, level(shore, x) - 7 + direction * 2, direction, t * 6 + i, i)
   }
 }
 
-function roads(c: C, all: Road[], old: Set<string>, growth: number) {
-  for (const [size, color] of [
-    [13, '#6fa140'],
-    [11, '#e1aa67'],
-    [10, '#ffe4a8'],
-    [8, '#685f65'],
-    [6.5, '#87808a'],
-    [0.7, '#fff0c1'],
-  ] as const) {
-    for (const { a, b, id } of all) {
-      const t = old.has(id) ? 1 : growth
+// Round the corners of street blocks without rounding through T-junctions.
+function roadLayer(all: Road[], old: Set<string>) {
+  const nodes = new Map<number, Spot[]>()
+  function link(a: Spot, b: Spot) {
+    const key = pointId(a)
+    if (!nodes.has(key)) nodes.set(key, [])
+    nodes.get(key)!.push(b)
+  }
+  for (const { a, b } of all) {
+    link(a, b)
+    link(b, a)
+  }
+  const trim = (a: Spot, b: Spot) =>
+    nodes.get(pointId(a))!.length === 2 ? { x: a.x + 0.2 * (b.x - a.x), y: a.y + 0.2 * (b.y - a.y) } : a
+  const edges = all.map(({ a, b, id }) => {
+    const exits = nodes.get(pointId(b))!
+    const next = exits.find((p) => pointId(p) !== pointId(a))
+    return {
+      start: trim(a, b),
+      end: trim(b, a),
+      prior: old.has(id),
+      b,
+      bend: exits.length === 2 && next ? trim(b, next) : null,
+    }
+  })
+  return (c: C, growth: number) => {
+    const line = new Path2D()
+    for (const { start, end, prior, b, bend } of edges) {
+      const t = prior ? 1 : growth
       if (!t) continue
-      path(
-        c,
-        [a, { x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t }],
-        color,
-        size,
-        size < 1 ? [3, 4] : [],
-      )
+      line.moveTo(start.x, start.y)
+      line.lineTo(start.x + (end.x - start.x) * t, start.y + (end.y - start.y) * t)
+      if (bend && t === 1) line.quadraticCurveTo(b.x, b.y, bend.x, bend.y)
+    }
+    c.lineJoin = 'round'
+    c.lineCap = 'round'
+    for (const [size, color] of [
+      [14, '#73a144'],
+      [12, '#ba854d'],
+      [11, '#ffdfa0'],
+      [9, '#5b5864'],
+      [7, '#837f8c'],
+      [0.8, '#fff2c2'],
+    ] as const) {
+      c.strokeStyle = color
+      c.lineWidth = size
+      c.setLineDash(size < 1 ? [3, 4] : [])
+      c.stroke(line)
     }
   }
 }
@@ -407,62 +503,6 @@ function garden(c: C, h: Building, selected: boolean) {
   box(c, x + 7, y + 5, 2, 1, '#ffecb6')
   box(c, x + 10, y + 2, 1, 3, '#854134')
   box(c, x + 11, y + 2, 2, 1, '#f44924')
-}
-
-// Two isometric sprites, mirrored for westbound traffic. K = tyre, W = windshield.
-const carFront = [
-  '...kkkkk........',
-  '..khrhhhkk......',
-  '.kwhrrrrrrk.....',
-  '.kWkkrrrrrkk....',
-  'krrWkkkkkwwk....',
-  'krrWrWkwwwWWk...',
-  'kKkrWrWkWWWWhk..',
-  '.KKrrrrrkhrrrrk.',
-  '..Kkkrrrkrhhhhrk',
-  '....kkKkryrrryrk',
-  '......KKkrkkkrrk',
-  '.......Kkkssssk.',
-  '..........kkkk..',
-]
-const carBack = [
-  '........kkkkk...',
-  '......kkhhhhrk..',
-  '....kkrrrrrrrwk.',
-  '...kWrrrrrrkkWk.',
-  '..kWWkkkkkkwrrrk',
-  '.krrkWwwwWkrrrkk',
-  'khrrrkWWWkrrkKKk',
-  'khrhhrkkkrrkkKk.',
-  'kLrrrhrrkrrkk...',
-  'krrssrLrkkKk....',
-  '.krrrrrrkKK.....',
-  '..kkkkkkKK......',
-  '....kkkk........',
-]
-function compactCar(c: C, x: number, y: number, direction: number, down: boolean, colour: string) {
-  c.save()
-  c.translate(Math.round(x), Math.round(y))
-  c.scale(down ? direction : -direction, 1)
-  oval(c, 0, 0, 8, 3, '#45414e')
-  const palette: Record<string, string> = {
-    h: '#fff0af',
-    k: '#423442',
-    K: '#29293b',
-    r: colour,
-    s: '#aba5a2',
-    y: '#fffbcb',
-    w: '#84d1e6',
-    W: '#255673',
-    L: '#ab3339',
-  }
-  ;(down ? carFront : carBack).forEach((row, v) => {
-    for (let u = 0; u < row.length; u++) {
-      const colour = palette[row[u]]
-      if (colour) box(c, u - 8, v - 10, 1, 1, colour)
-    }
-  })
-  c.restore()
 }
 
 function rotor(c: C, { x, y }: Spot, t: number) {
@@ -551,6 +591,7 @@ export function cityScene(
   selected: string,
   previous: House[],
   canvas: HTMLCanvasElement,
+  ground: HTMLCanvasElement,
 ) {
   const buildings = houses
     .filter((h): h is Building => h.slot !== null)
@@ -566,9 +607,13 @@ export function cityScene(
   const recent = buildings.find((h) => previous.some((p) => p.id === h.id && p.slot !== h.slot))
   const loops = circuits(roadsNow)
   const paths = loops.map(pavement)
-  const scenery = layer(),
-    front = layer(),
-    asphalt = layer()
+  const scenery = layer()
+  const front = layer()
+  const base = ground.getContext('2d', { alpha: false })!
+  base.setTransform(2, 0, 0, 2, 0, 0)
+  base.imageSmoothingEnabled = false
+  const roads = roadLayer(roadsNow, roadsThen)
+  const bridge = footbridge(shore)
   park(scenery, [...occupied, ...available], shore, track)
   for (const i of available) {
     const border = corners(sites[i], 0.75)
@@ -579,39 +624,34 @@ export function cityScene(
     if (!recent || h !== recent) house(front, sites[h.slot].x, sites[h.slot].y + 4, h.kind, false)
   }
   const c = canvas.getContext('2d')!
+  c.setTransform(2, 0, 0, 2, 0, 0)
   c.imageSmoothingEnabled = false
+  const left = Math.min(...occupied.map((i) => sites[i].x)) - 22
+  const right = Math.max(...occupied.map((i) => sites[i].x)) + 22
+  const top = Math.min(...occupied.map((i) => sites[i].y)) - 40
+  const bottom = Math.max(...occupied.map((i) => sites[i].y)) + 9
   let lastGrowth = -1
   return (time: number, elapsed: number) => {
     const growth = recent ? Math.min(elapsed / 0.43, 1) : 1
     if (lastGrowth !== growth) {
-      asphalt.clearRect(0, 0, width, height)
-      roads(asphalt, roadsNow, roadsThen, growth)
+      base.drawImage(scenery.canvas, 0, 0)
+      roads(base, growth)
       lastGrowth = growth
     }
-    c.drawImage(scenery.canvas, 0, 0)
+    c.clearRect(0, 0, width, height)
     water(c, shore, time)
+    bridge(c)
     alongBank(c, shore, time)
     for (let i = 0; i < 8; i++) {
-      const x = Math.floor((time * 16 + (i * width) / 8 + (i % 2) * 57) % width)
-      pedestrian(c, x, track[x] + (i % 2 ? 2 : -1), 1, time * 9 + i, i)
+      const x = (time * 16 + (i * width) / 8 + (i % 2) * 57) % width
+      pedestrian(c, x, level(track, x) + (i % 2 ? 2 : -1), 1, time * 10 + i, i, true)
     }
-    c.drawImage(asphalt.canvas, 0, 0)
     if (growth === 1) {
       loops.forEach((loop, index) => {
         const count = Math.ceil(loop.length / 5)
         for (let i = 0; i < count; i++) {
           const n = (time * 0.49 + ((i + 0.39) * loop.length) / count) % loop.length
-          const a = loop[Math.floor(n)],
-            b = loop[(1 + Math.floor(n)) % loop.length]
-          const f = n % 1
-          compactCar(
-            c,
-            a.x + (b.x - a.x) * f,
-            a.y + (b.y - a.y) * f,
-            b.x > a.x ? 1 : -1,
-            b.y > a.y,
-            ['#ff553b', '#ffd441', '#55baff', '#fff7cc'][(index + i) % 4],
-          )
+          drive(c, loop, n, index + i)
         }
         const path = paths[index]
         for (let i = 0; i < path.length; i += 7) {
@@ -629,7 +669,19 @@ export function cityScene(
         }
       })
     }
-    c.drawImage(front.canvas, 0, 0)
+    // Only copy the occupied rectangle of the foreground, not the whole scene.
+    if (buildings.length)
+      c.drawImage(
+        front.canvas,
+        left,
+        top,
+        right - left,
+        bottom - top,
+        left,
+        top,
+        right - left,
+        bottom - top,
+      )
     if (recent) build(c, recent, elapsed)
     for (const h of buildings) if (h !== recent || elapsed > 0.9) smoke(c, sites[h.slot], h.kind, time)
   }

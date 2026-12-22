@@ -11,6 +11,7 @@ import {
   Scan,
   Warehouse,
   X,
+  ZoomIn,
 } from 'lucide-react'
 import { openSlots } from '../town.ts'
 import { rarity } from '../rewards.ts'
@@ -125,14 +126,7 @@ export function City({
 
   return (
     <div className="city-grid" ref={container}>
-      <TownMap
-        houses={houses}
-        selected={selected}
-        source={copies.length > 1 ? sources.get(selected.runId) : undefined}
-        choose={choose}
-        busy={busy}
-        place={place}
-      />
+      <TownMap houses={houses} selected={selected} choose={choose} busy={busy} place={place} />
       <section className="panel box collection">
         <h2>
           Коллекция{' '}
@@ -150,6 +144,7 @@ export function City({
                 onClick={() => setPreview(selected.kind)}
               >
                 <Art kind="home" index={selected.kind} />
+                <ZoomIn size={17} aria-hidden="true" />
               </button>
               <div className="home-info">
                 <h3>
@@ -276,7 +271,8 @@ function Catalogue({
         <h2 id="catalogue-title">{houseNames[index]}</h2>
         <p>
           <Rarity kind={index} />
-          {groups[index].length ? 'В коллекции ×' + groups[index].length : 'Ещё не открыто'}
+          {groups[index].length ? 'В коллекции' : 'Нет в коллекции'}
+          {groups[index].length > 1 && ' ×' + groups[index].length}
         </p>
       </div>
     </dialog>
@@ -286,20 +282,21 @@ function Catalogue({
 function TownMap({
   houses,
   selected,
-  source,
   choose,
   busy,
   place,
 }: {
   houses: House[]
   selected?: House
-  source?: Result
   choose: (id: string) => void
   busy: boolean
   place: (id: string, slot: number | null) => void
 }) {
   const windowRef = useRef<HTMLDivElement>(null)
   const screen = useRef<HTMLCanvasElement>(null)
+  const ground = useRef<HTMLCanvasElement>(null)
+  const clock = useRef(0)
+  const resetView = useRef(false)
   const previous = useRef(houses)
   const [zoom, setZoom] = useState(0)
   const [scale, setScale] = useState(1)
@@ -329,6 +326,11 @@ function TownMap({
     return () => observer.disconnect()
   }, [zoom])
   useLayoutEffect(() => {
+    if (resetView.current) {
+      centerMap()
+      resetView.current = false
+      return
+    }
     const far = active != null && (active >= 16 || zoom > 0 || taken.size > 6)
     if (far) centerMap(active)
     else if (active == null && taken.size > 5 && available.length) centerMap(available[0])
@@ -338,16 +340,12 @@ function TownMap({
   useLayoutEffect(() => {
     const canvas = screen.current!
     const before = previous.current
-    const draw = cityScene(houses, sceneId, before, canvas)
+    const draw = cityScene(houses, sceneId, before, canvas, ground.current!)
     const oldSlots = new Map(before.map((h) => [h.id, h.slot]))
     const changed = houses.find((h) => oldSlots.has(h.id) && oldSlots.get(h.id) !== h.slot)
     if (changed) {
       const slot = changed.slot
-      setMessage(
-        slot !== null
-          ? 'Дом на участке ' + (slot + 1) + '. Доступно участков — ' + available.length + '.'
-          : 'Дом снова в коллекции.',
-      )
+      setMessage(slot !== null ? 'Готово · Участок ' + (slot + 1) : 'Дом снова в коллекции.')
       if (slot !== null) {
         const { x, y } = sites[slot],
           node = windowRef.current!
@@ -358,21 +356,29 @@ function TownMap({
       }
     }
     previous.current = houses
-    const start = performance.now() / 1000
-    draw(start, paused ? 2 : 0)
+    draw(clock.current, paused ? 2 : 0)
     if (paused) return
     let frame = 0,
-      lastPaint = start
+      last = 0,
+      next = 0,
+      elapsed = 0
     function paint(ms: number) {
-      const t = ms / 1000
-      if (t - lastPaint > 1 / 20) {
-        draw(t, t - start)
-        lastPaint = t
+      // Cap high-refresh displays at 60 fps. Keep the fractional remainder
+      // so small RAF scheduling variations do not halve the actual rate.
+      const dt = ms - last
+      if (ms + 0.5 >= next) {
+        const delta = last ? Math.min(dt, 75) / 1000 : 0
+        elapsed += delta
+        clock.current += delta
+        draw(clock.current, elapsed)
+        last = ms
+        next = Math.max(next + 1000 / 60, ms + 1000 / 120)
       }
       frame = requestAnimationFrame(paint)
     }
     const observer = new IntersectionObserver(([entry]) => {
       cancelAnimationFrame(frame)
+      last = next = 0
       if (entry.isIntersecting) frame = requestAnimationFrame(paint)
     })
     observer.observe(canvas)
@@ -387,15 +393,12 @@ function TownMap({
     return () => clearTimeout(timer)
   }, [message])
   const prompt = !selected
-    ? 'Добеги до первой случайной точки, чтобы получить дом.'
+    ? 'Первый дом ждёт на финише случайного забега.'
     : !available.length
-      ? 'Все участки заняты. Верни дом в коллекцию, чтобы освободить место.'
+      ? 'Все участки заняты. Верни дом в коллекцию.'
       : selected.slot === null
-        ? houseNames[selected.kind] + '. Выбери участок на траве, чтобы поставить дом.'
-        : houseNames[selected.kind] +
-          ' · Участок ' +
-          (selected.slot + 1) +
-          '. Для переноса выбери участок на траве.'
+        ? 'Выбери участок на траве'
+        : 'Выбери новый участок'
   return (
     <section className="town-frame panel" aria-label="Карта города">
       <div className="town-map village">
@@ -444,7 +447,20 @@ function TownMap({
           }}
         >
           <div className="scene-plane" style={{ width: width * scale, height: height * scale }}>
-            <canvas width={width} height={height} ref={screen} aria-hidden="true" className="pixel" />
+            <canvas
+              width={width * 2}
+              height={height * 2}
+              ref={ground}
+              aria-hidden="true"
+              className="pixel"
+            />
+            <canvas
+              width={width * 2}
+              height={height * 2}
+              ref={screen}
+              aria-hidden="true"
+              className="pixel"
+            />
             {sites.map(({ x, y }, i) => {
               const h = taken.get(i)
               if (!h && !available.includes(i)) return null
@@ -501,8 +517,11 @@ function TownMap({
           <button
             aria-label="Показать центр города"
             onClick={() => {
-              setZoom(0)
-              centerMap()
+              if (zoom === 0) centerMap()
+              else {
+                resetView.current = true
+                setZoom(0)
+              }
             }}
           >
             <Scan />
@@ -521,11 +540,6 @@ function TownMap({
       </div>
       <div className="village-help" role="status">
         <span>{message || prompt}</span>
-        <small>
-          {source
-            ? source.name + ' · ' + finishDate.format(source.ended)
-            : 'Участки открываются вокруг домов. Карту можно двигать.'}
-        </small>
       </div>
     </section>
   )

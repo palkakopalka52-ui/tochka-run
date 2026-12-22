@@ -14,7 +14,7 @@
   margin: 0;
   border-radius: 0;
   background: #96cc4a;
-  height: clamp(335px, 42vw, 585px);
+  height: clamp(345px, 49vw, 665px);
 }
 .scene-viewport {
   height: 100%;
@@ -37,6 +37,7 @@
   position: absolute;
   width: 100%;
   height: 100%;
+  image-rendering: pixelated;
   pointer-events: none;
 }
 .scene-plane button.plot {
@@ -126,18 +127,12 @@
   outline-offset: -3px;
 }
 .village-help {
-  padding: 16px 21px;
-  display: grid;
-  gap: 4px;
+  padding: 13px 20px;
 }
 .village-help span {
-  font-size: 15px;
-  font-weight: 750;
-}
-.village-help small {
-  font-size: 13px;
-  color: #545f6a;
-  overflow-wrap: anywhere;
+  font-size: 14px;
+  font-weight: 650;
+  color: #495566;
 }
 .city-grid .homes {
   grid-template-columns: repeat(4, minmax(0, 1fr));
@@ -242,9 +237,22 @@
   overflow-wrap: anywhere;
 }
 .inspect-home {
+  position: relative;
   flex: none;
   border-radius: 9px;
   cursor: zoom-in;
+}
+.inspect-home > svg {
+  position: absolute;
+  right: -3px;
+  bottom: -3px;
+  width: 23px;
+  height: 23px;
+  padding: 3px;
+  border: 1px solid #e8dfd9;
+  border-radius: 50%;
+  color: #693b20;
+  background: white;
 }
 .home-info h3 {
   color: #181c24;
@@ -363,7 +371,7 @@
 }
 @media (max-width: 760px) {
   .town-frame .village {
-    height: clamp(267px, 71vw, 360px);
+    height: clamp(314px, 85vw, 460px);
   }
   .village-count {
     top: 9px;
@@ -386,13 +394,6 @@
   }
   .village-help {
     padding: 12px 14px;
-    gap: 3px;
-  }
-  .village-help span {
-    font-size: 14px;
-  }
-  .village-help small {
-    font-size: 12px;
   }
   .city-grid .collection {
     gap: 12px;
