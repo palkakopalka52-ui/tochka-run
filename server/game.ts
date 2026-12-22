@@ -3,11 +3,12 @@ import { randomInt, randomUUID } from 'node:crypto'
 import { z } from 'zod'
 import { candidates, checkPlot, noPath } from '../challenges.ts'
 import { rewardKind } from '../rewards.ts'
+import * as regional from '../regional.ts'
 import { walk } from './walk.ts'
-import { center, checkTrack, inArea, lengthFrom, Problem } from '../shared.ts'
-import type { Active, House, Leader, Mode, Point, Result, State } from '../shared.ts'
+import { checkTrack, inArea, lengthFrom, Problem, validPoint } from '../shared.ts'
+import type { Active, House, Leader, Mode, Point, Result, State, WalkingRoute } from '../shared.ts'
 
-const point = z.object({ lat: z.number(), lon: z.number() }).refine(inArea)
+const point = z.object({ lat: z.number(), lon: z.number() }).refine(validPoint)
 const name = z.string().trim().min(1).max(50)
 const id = z.uuid()
 export const retentionMs = 90 * 24 * 60 * 60 * 1000
@@ -34,6 +35,16 @@ const schema = z.discriminatedUnion('type', [
   z.object({ type: z.literal('remove'), id }),
   z.object({ type: z.literal('profile'), name: name.max(30), visible: z.boolean() }),
 ])
+type Action = z.infer<typeof schema>
+type Planner = Pick<typeof regional, 'regionalDraw' | 'regionalRoute'>
+type Prepared = { goal?: Point & { name: string }; plan: WalkingRoute }
+function parseAction(input: unknown) {
+  const parsed = schema.safeParse(input)
+  if (!parsed.success) throw new Problem('Проверь данные и координаты точек.', 400)
+  return parsed.data
+}
+const local = (start: Point, points: Point[]) => inArea(start) && points.every(inArea)
+
 export function choose(start: Point, level: number) {
   const pool = candidates(start, level)
   while (pool.length) {
@@ -45,16 +56,22 @@ export function choose(start: Point, level: number) {
   )
 }
 const previewSchema = z.object({ start: point, points: z.array(point).min(1).max(12) }).strict()
-export function previewRoute(input: unknown) {
+export async function previewRoute(input: unknown, planner: Planner = regional) {
   const req = previewSchema.safeParse(input)
-  if (!req.success) throw new Problem('Проверь точки на карте Ростова-на-Дону.', 400)
-  const plan = walk(req.data.start, req.data.points, true)
+  if (!req.success) throw new Problem('Проверь точки на карте.', 400)
+  const { start, points } = req.data
+  const plan = local(start, points)
+    ? walk(start, points, true)
+    : await planner.regionalRoute(start, points, true)
   if (!plan) throw new Problem(noPath)
   return plan
 }
 export class Game {
   db: DatabaseSync
-  constructor(path: string) {
+  private readonly planner: Planner
+  private readonly pending = new Map<string, Promise<State>>()
+  constructor(path: string, planner: Planner = regional) {
+    this.planner = planner
     this.db = new DatabaseSync(path)
     this.db.exec(`
  PRAGMA foreign_keys=ON;
@@ -62,7 +79,7 @@ export class Game {
  PRAGMA secure_delete=ON;
  CREATE TABLE IF NOT EXISTS players(id TEXT PRIMARY KEY, name TEXT DEFAULT 'Бегун',visible INTEGER DEFAULT 0,lastSeen INTEGER NOT NULL);
  CREATE TABLE IF NOT EXISTS runs(id TEXT PRIMARY KEY,owner TEXT REFERENCES players,mode TEXT,level INTEGER,name TEXT,radius INTEGER,
- created INTEGER,status TEXT DEFAULT 'active', start TEXT,points TEXT,ended INTEGER,meters INTEGER,seconds INTEGER);
+ created INTEGER,status TEXT DEFAULT 'active', start TEXT,points TEXT,ended INTEGER,meters INTEGER,seconds INTEGER,plan TEXT);
  CREATE UNIQUE INDEX IF NOT EXISTS single_run ON runs(owner,mode) WHERE status='active';
  CREATE INDEX IF NOT EXISTS owner_history ON runs(owner,mode,ended);
  CREATE TABLE IF NOT EXISTS homes(id TEXT PRIMARY KEY,owner TEXT REFERENCES players,mode TEXT,runId TEXT UNIQUE REFERENCES runs,kind INTEGER,slot INTEGER, UNIQUE(owner,mode,slot));
@@ -76,6 +93,14 @@ export class Game {
    DELETE FROM routes WHERE owner=OLD.id;
  END;
  `)
+    if (
+      !this.db
+        .prepare('PRAGMA table_info(runs)')
+        .all()
+        .some((col) => col.name === 'plan')
+    ) {
+      this.db.exec('ALTER TABLE runs ADD COLUMN plan TEXT')
+    }
     // Profiles created before this migration have no reliable last-use timestamp.
     if (
       !this.db
@@ -114,16 +139,17 @@ export class Game {
     this.db.prepare("DELETE FROM runs WHERE status='active' AND created<=?").run(cutoff)
   }
   state(owner: string, mode: Mode): State {
-    const u = this.db.prepare('SELECT name,visible FROM players WHERE id=?').get(owner)!
+    const u = this.db.prepare('SELECT name,visible FROM players WHERE id=?').get(owner)
+    if (!u) throw new Problem('Обнови страницу для входа.', 403)
     const a = this.db
       .prepare(
-        "SELECT id,name,radius,level,start,created,points FROM runs WHERE owner=? AND mode=? AND status='active'",
+        "SELECT id,name,radius,level,start,created,points,plan FROM runs WHERE owner=? AND mode=? AND status='active'",
       )
       .get(owner, mode)
     const active = a
       ? ({ ...a, start: JSON.parse(String(a.start)), points: JSON.parse(String(a.points)) } as Active)
       : null
-    if (active) active.plan = walk(active.start, active.points)
+    if (active) active.plan = a?.plan ? JSON.parse(String(a.plan)) : walk(active.start, active.points)
     const history = this.db
       .prepare(
         "SELECT id,name,level,radius,created,ended,status,meters,seconds FROM runs WHERE owner=? AND mode=? AND status!='active' ORDER BY ended DESC,rowid DESC",
@@ -151,11 +177,53 @@ export class Game {
       .map((row) => ({ ...row, me: !!row.me }) as Leader)
   }
   act(owner: string, mode: Mode, input: unknown, now = Date.now()) {
-    const parsed = schema.safeParse(input)
-    if (!parsed.success) throw new Problem('Проверь данные и границы карты Ростова-на-Дону.', 400)
+    return this.commit(owner, mode, parseAction(input), now)
+  }
+  async actAsync(owner: string, mode: Mode, input: unknown, now?: number) {
+    const action = parseAction(input)
+    if (action.type !== 'draw' && action.type !== 'custom')
+      return this.commit(owner, mode, action, now ?? Date.now())
+
+    // Two tabs may ask for a destination while the first is still loading its map.
+    const key = owner + ':' + mode
+    const pending = this.pending.get(key)
+    if (pending) return pending
+    const request = this.start(owner, mode, action, now)
+    this.pending.set(key, request)
+    try {
+      return await request
+    } finally {
+      this.pending.delete(key)
+    }
+  }
+  private async start(
+    owner: string,
+    mode: Mode,
+    a: Extract<Action, { type: 'draw' | 'custom' }>,
+    now?: number,
+  ) {
+    const state = this.state(owner, mode)
+    if (state.active) return state
+    let prepared: Prepared | undefined
+    if (a.type === 'draw') {
+      if (!inArea(a.start)) prepared = await this.planner.regionalDraw(a.start, a.level, mode === 'demo')
+    } else {
+      const route = state.routes.find((r) => r.id === a.routeId)
+      if (!route) throw new Problem('Запись не найдена.', 404)
+      if (!local(a.start, route.points)) {
+        const plan = await this.planner.regionalRoute(a.start, route.points)
+        if (!plan) throw new Problem(noPath)
+        prepared = { plan }
+      }
+    }
+    // Never hold a SQLite write lock across a network request. Recheck the
+    // owner, active run and saved route under that lock before writing.
+    return this.commit(owner, mode, a, now ?? Date.now(), prepared)
+  }
+  private commit(owner: string, mode: Mode, action: Action, now: number, prepared?: Prepared) {
     this.db.exec('BEGIN IMMEDIATE')
     try {
-      this.change(owner, mode, parsed.data, now)
+      this.change(owner, mode, action, now, prepared)
       const state = this.state(owner, mode)
       this.db.exec('COMMIT')
       return state
@@ -164,7 +232,7 @@ export class Game {
       throw e
     }
   }
-  private change(owner: string, mode: Mode, a: z.infer<typeof schema>, now: number) {
+  private change(owner: string, mode: Mode, a: Action, now: number, prepared?: Prepared) {
     const { active, houses, routes } = this.state(owner, mode)
     const missing = new Problem('Запись не найдена.', 404)
     switch (a.type) {
@@ -198,17 +266,17 @@ export class Game {
       case 'custom':
       case 'draw': {
         if (active) return
-        const origin = mode === 'demo' ? center : a.start
-        const goal = a.type === 'draw' ? choose(origin, a.level) : null
+        const origin = mode === 'demo' && prepared?.goal ? prepared.plan.path[0] : a.start
+        const goal = a.type === 'draw' ? (prepared?.goal ?? choose(origin, a.level)) : null
         const route = a.type === 'custom' ? routes.find((r) => r.id === a.routeId) : null
         if (!goal && !route) throw missing
         const points = route?.points ?? [{ lat: goal!.lat, lon: goal!.lon }]
         const radius = Math.round(lengthFrom(origin, points))
-        if (route && !walk(origin, points)) throw new Problem(noPath)
+        if (route && !prepared && !walk(origin, points)) throw new Problem(noPath)
         if (radius < 100) throw new Problem('Выбери маршрут длиной хотя бы 100 м.')
         this.db
           .prepare(
-            'INSERT INTO runs (id,owner,mode,level,name,radius,created,start,points) VALUES (?,?,?,?,?,?,?,?,?)',
+            'INSERT INTO runs (id,owner,mode,level,name,radius,created,start,points,plan) VALUES (?,?,?,?,?,?,?,?,?,?)',
           )
           .run(
             randomUUID(),
@@ -220,6 +288,7 @@ export class Game {
             now,
             JSON.stringify(origin),
             JSON.stringify(points),
+            prepared ? JSON.stringify(prepared.plan) : null,
           )
         break
       }
@@ -252,7 +321,7 @@ export class Game {
         }
         this.db
           .prepare(
-            'UPDATE runs SET status=?,ended=?,meters=?,seconds=?,start=NULL,points=NULL WHERE id=?',
+            'UPDATE runs SET status=?,ended=?,meters=?,seconds=?,start=NULL,points=NULL,plan=NULL WHERE id=?',
           )
           .run(status, now, meters, seconds, active.id)
         break

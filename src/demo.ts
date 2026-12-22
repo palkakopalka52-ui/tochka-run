@@ -1,4 +1,4 @@
-import { center, checkTrack, inArea, lengthFrom, monthKey, precise } from '../shared.ts'
+import { validPoint, checkTrack, inArea, lengthFrom, monthKey, precise } from '../shared.ts'
 import type { State, Point, WalkingRoute, Run, Leader, Mode, Sample } from '../shared.ts'
 import { rewardKind } from '../rewards.ts'
 import { candidates, checkPlot, noPath } from '../challenges.ts'
@@ -62,7 +62,13 @@ function leaders(state: State, month: string) {
 }
 let worker: Worker | undefined
 let counter = 0
-function plan(start: Point, points: Point[], editor = false): Promise<WalkingRoute | null> {
+function plan<T = WalkingRoute | null>(
+  start: Point,
+  points: Point[],
+  editor = false,
+  level?: number,
+  simulation = false,
+): Promise<T> {
   const id = ++counter
   const w = (worker ??= new Worker(new URL('./walk.worker.ts', import.meta.url), { type: 'module' }))
   return new Promise((resolve, reject) => {
@@ -80,13 +86,13 @@ function plan(start: Point, points: Point[], editor = false): Promise<WalkingRou
     }
     function onMessage(e: MessageEvent) {
       if (e.data.id !== id) return
-      if (e.data.error) return fail()
       remove()
+      if (e.data.error) return reject(Error(e.data.error))
       resolve(e.data.result)
     }
     w.addEventListener('message', onMessage)
     w.addEventListener('error', fail)
-    w.postMessage({ id, start, points, editor })
+    w.postMessage({ id, start, points, editor, level, simulation })
   })
 }
 async function route(start: Point, points: Point[], editor = false) {
@@ -96,23 +102,34 @@ async function route(start: Point, points: Point[], editor = false) {
 }
 async function change(s: State, a: Input, mode: Mode) {
   const active = s.active
-  const start = mode === 'gps' ? a.start : center
+  let start = a.start
   switch (a.type) {
     case 'draw':
     case 'custom': {
       if (active) break
-      if (!start || !inArea(start)) throw Error('Выбери старт в Ростове-на-Дону.')
+      if (!validPoint(start)) throw Error('Выбери старт на карте.')
       let name: string, points: Point[], level: number | null
       let path: WalkingRoute | null = null
       if (a.type === 'draw') {
-        const pool = candidates(start, a.level)
-        do {
-          const [goal] = pool.splice(pick(pool.length), 1)
+        if (!inArea(start)) {
+          const { goal, plan: pathToGoal } = await plan<{
+            goal: Point & { name: string }
+            plan: WalkingRoute
+          }>(start, [], false, a.level, mode === 'demo')
+          if (mode === 'demo') start = pathToGoal.path[0]
           name = goal.name
           points = [{ lat: goal.lat, lon: goal.lon }]
-          path = await plan(start, points)
-        } while (!path && pool.length)
-        if (!path) throw Error('Не удалось построить путь. Подойди к дорожке или увеличь радиус.')
+          path = pathToGoal
+        } else {
+          const pool = candidates(start, a.level)
+          do {
+            const [goal] = pool.splice(pick(pool.length), 1)
+            name = goal.name
+            points = [{ lat: goal.lat, lon: goal.lon }]
+            path = await plan(start, points)
+          } while (!path && pool.length)
+          if (!path) throw Error('Не удалось построить путь. Подойди к дорожке или увеличь радиус.')
+        }
         level = a.level
       } else {
         const saved = s.routes.find((r) => r.id === a.routeId)
@@ -168,7 +185,7 @@ async function change(s: State, a: Input, mode: Mode) {
     }
     case 'save': {
       if (s.routes.length >= 50) throw Error('В коллекции 50 маршрутов. Удали один из них.')
-      if (!a.name.trim() || !a.points.length || a.points.length > 12 || !a.points.every(inArea))
+      if (!a.name.trim() || !a.points.length || a.points.length > 12 || !a.points.every(validPoint))
         throw Error('Проверь название и точки маршрута.')
       await route(start, a.points)
       s.routes.unshift({ id: randomId(), name: a.name.trim(), points: a.points })

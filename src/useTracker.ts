@@ -2,7 +2,7 @@ import { useCallback, useLayoutEffect, useRef, useState } from 'react'
 import {
   accuracyText,
   gapSeconds,
-  inArea,
+  validPoint,
   maxAccuracy,
   measure,
   newTrack,
@@ -15,14 +15,15 @@ import { checkTelegramGPS, isForeground, telegramFix, telegramGPS, LocationTimeo
 const options: PositionOptions = { enableHighAccuracy: true, maximumAge: 0, timeout: 15000 }
 const locationError = (code: number) =>
   code === 1
-    ? 'Разреши доступ к геопозиции в настройках браузера или выбери старт без GPS.'
+    ? 'Разреши доступ к геолокации или выбери город на карте для симуляции.'
     : code === 3
       ? 'Не дождались GPS. Проверь сигнал и попробуй снова.'
       : 'Не удалось определить местоположение. Проверь GPS.'
 function getGPS() {
   if (globalThis.isSecureContext === false)
     throw new Error('Для GPS открой сайт по HTTPS или на localhost.')
-  if (!navigator.geolocation) throw new Error('В этом браузере нет доступа к GPS. Выбери старт без GPS.')
+  if (!navigator.geolocation)
+    throw new Error('Геолокация недоступна. Для симуляции выбери город на карте.')
   return navigator.geolocation
 }
 export type StartFix = { point: Point; accuracy: number; received: number; previewOnly: boolean }
@@ -43,10 +44,7 @@ export async function locate(
       let received = false
       const finish = () => {
         if (!received) return reject(Error(locationError(3)))
-        if (!best)
-          return reject(
-            Error('GPS-забеги доступны в Ростове-на-Дону. Проверь позицию или выбери старт в центре.'),
-          )
+        if (!best) return reject(Error('Координаты недоступны. Выбери город на карте.'))
         if (best.previewOnly && policy === 'ranked') {
           return reject(
             Error(
@@ -76,7 +74,7 @@ export async function locate(
           }
           const point = { lat, lon }
           if (
-            inArea(point) &&
+            validPoint(point) &&
             Number.isFinite(accuracy) &&
             accuracy >= 0 &&
             (!best || !best.accuracy || (accuracy > 0 && accuracy <= best.accuracy))
@@ -88,11 +86,7 @@ export async function locate(
               previewOnly: !usableAccuracy(accuracy, policy),
             }
           if (best && precise(best.accuracy)) return finish()
-          onStatus(
-            best
-              ? accuracyText(best.accuracy) + '. Уточняем старт…'
-              : 'Позиция вне Ростова. Уточняем старт…',
-          )
+          onStatus(best ? accuracyText(best.accuracy) + '. Уточняем старт…' : 'Уточняем координаты…')
         },
         (message) => reject(Error(message)),
         onStatus,

@@ -1,17 +1,24 @@
-import { inArea, lengthFrom } from './shared.ts'
+import { inArea, lengthFrom, validPoint } from './shared.ts'
 import type { Point, WalkingRoute } from './shared.ts'
 
 // Local equirectangular metres for indexing and search only. The reported length
 // is the sum of geodesic distances along the resulting OSM geometry.
 const latScale = 111195
-const lonScale = latScale * Math.cos((47.25 * Math.PI) / 180)
-const east = (p: Point) => (p.lon - 39.55) * lonScale
-const north = (p: Point) => (p.lat - 47.18) * latScale
+function projection(base?: Point) {
+  const scale = latScale * Math.cos(((base?.lat ?? 47.25) * Math.PI) / 180)
+  return {
+    east: (p: Point) => (p.lon - (base?.lon ?? 39.55)) * scale,
+    north: (p: Point) => (p.lat - (base?.lat ?? 47.18)) * latScale,
+  }
+}
 const snapRadius = 40
 const cell = (v: number) => Math.floor(v / 100)
 const cellId = (x: number, y: number) => x * 1024 + y
 
-function loadGraph([coords, segments]: [number[], number[]]) {
+function loadGraph(
+  [coords, segments]: [number[], number[]],
+  { east, north }: ReturnType<typeof projection>,
+) {
   const n = coords.length / 2
   const x = new Float64Array(n),
     y = new Float64Array(n)
@@ -24,7 +31,7 @@ function loadGraph([coords, segments]: [number[], number[]]) {
   }
 
   // Every physical segment owns two arc indices. Only allowed directions enter
-  // the adjacency lists. Intersections exist solely at shared OSM node ids.
+  // the adjacency lists. An intersection needs a shared graph vertex.
   const arcs = segments.length / 2
   const head = new Int32Array(n).fill(-1)
   const to = new Int32Array(arcs),
@@ -91,15 +98,17 @@ class Queue {
   }
 }
 
-export function createRouter(data: [number[], number[]]) {
-  const graph = loadGraph(data)
+export function createRouter(data: [number[], number[]], base?: Point, startLimit = 95) {
+  const project = projection(base)
+  const { east, north } = project
+  const graph = loadGraph(data, project)
   // Reuse the workspace across synchronous searches in this process or Web Worker.
   const score = new Float64Array(graph.points.length),
     prev = new Int32Array(graph.points.length)
   type Snap = { edge: number; t: number; point: Point }
 
   function snap(p: Point, snapLimit = snapRadius): Snap | null {
-    if (!Number.isFinite(p.lat) || !Number.isFinite(p.lon) || !inArea(p)) return null
+    if (!validPoint(p) || (!base && !inArea(p))) return null
     const { x, y, to, grid } = graph,
       px = east(p),
       py = north(p)
@@ -180,7 +189,7 @@ export function createRouter(data: [number[], number[]]) {
 
   return function walk(start: Point, points: Point[], editor = false): WalkingRoute | null {
     if (points.length < 1 || points.length > 12) return null
-    let from = snap(start)
+    let from = snap(start, base ? startLimit : snapRadius)
     if (!from) return null
 
     const path: Point[] = []

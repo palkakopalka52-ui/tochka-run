@@ -60,6 +60,9 @@ export const houseNames = [
   'Дом на воде',
   'Летающий дом',
 ]
+export const validPoint = (p: Point) =>
+  Number.isFinite(p?.lat) && Number.isFinite(p?.lon) && Math.abs(p.lat) <= 84 && Math.abs(p.lon) <= 180
+// Boundary of the bundled pedestrian graph, not the geolocation service.
 export const inArea = (p: Point) => p.lat >= 47.18 && p.lat <= 47.33 && p.lon >= 39.55 && p.lon <= 39.86
 export function distance(a: Point, b: Point) {
   const r = Math.PI / 180

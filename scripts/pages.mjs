@@ -13,11 +13,32 @@ await copyFile('data/places.json', dir + 'map/places.json')
 const walkFile = (await readdir(dir + 'assets')).find((n) => /^walk-.*\.gz$/.test(n))
 if (!walkFile) throw Error('Missing pedestrian network')
 const licenses = await Promise.all(
-  ['react', 'react-dom', 'scheduler', 'leaflet', 'lucide-react', '@fontsource-variable/manrope'].map(
-    async (name) => name + '\n' + (await readFile('node_modules/' + name + '/LICENSE', 'utf8')),
+  [
+    'react',
+    'react-dom',
+    'scheduler',
+    'leaflet',
+    'lucide-react',
+    '@fontsource-variable/manrope',
+    'pbf',
+    '@mapbox/point-geometry',
+    '@mapbox/vector-tile',
+  ].map(
+    async (name) =>
+      name +
+      '\n' +
+      (await readFile(
+        'node_modules/' + name + (name === '@mapbox/vector-tile' ? '/LICENSE.txt' : '/LICENSE'),
+        'utf8',
+      )),
   ),
 )
-const notice = `Точка · Демо для Ростова-на-Дону
+const notice = `Точка · Беговые маршруты
+
+Справочник городов HFLabs / DaData, GeoNames, участники Википедии, изменения для проекта «Точка», CC BY-SA 4.0
+https://github.com/hflabs/city
+https://creativecommons.org/licenses/by-sa/4.0/
+https://github.com/palkakopalka52-ui/tochka-run/blob/main/data/cities.md
 
 Карта и пешеходная сеть © участники OpenStreetMap
 https://www.openstreetmap.org/copyright
@@ -37,8 +58,8 @@ const index = dir + 'index.html'
 const html = (await readFile(index, 'utf8')).replace(
   '<head>',
   `<head>
-    <meta name="referrer" content="no-referrer">
-    <meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; object-src 'none'; base-uri 'none'; form-action 'none'; worker-src 'self'">
+    <meta name="referrer" content="strict-origin-when-cross-origin">
+    <meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https://tile.openstreetmap.org; connect-src 'self' https://tiles.openfreemap.org; font-src 'self' data:; object-src 'none'; base-uri 'none'; form-action 'none'; worker-src 'self'">
     <link rel="license" href="./NOTICE.txt">`,
 )
 await writeFile(index, html)

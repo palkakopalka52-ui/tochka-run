@@ -1,4 +1,7 @@
 import { createRouter } from '../walk-core.ts'
+import { inArea, Problem } from '../shared.ts'
+import type { Point } from '../shared.ts'
+import { regionalDraw, regionalRoute } from '../regional.ts'
 async function load() {
   const data = await fetch(new URL('../data/walk.gz', import.meta.url))
   if (!data.ok) throw Error()
@@ -9,12 +12,29 @@ async function load() {
   ).json()
   return createRouter(net)
 }
-const ready = load()
-self.onmessage = async ({ data: { id, start, points, editor } }) => {
+let ready: ReturnType<typeof load> | undefined
+type Job = {
+  id: number
+  start: Point
+  points: Point[]
+  editor: boolean
+  level?: number
+  simulation?: boolean
+}
+self.onmessage = async ({
+  data: { id, start, points, editor, level, simulation },
+}: MessageEvent<Job>) => {
   try {
-    const walk = await ready
-    self.postMessage({ id, result: walk(start, points, editor) })
-  } catch {
-    self.postMessage({ id, error: true })
+    let result
+    if (level !== undefined) result = await regionalDraw(start, level, simulation)
+    else if (!inArea(start) || !points.every(inArea)) result = await regionalRoute(start, points, editor)
+    else result = (await (ready ??= load()))(start, points, editor)
+    self.postMessage({ id, result })
+  } catch (e) {
+    ready = undefined
+    self.postMessage({
+      id,
+      error: e instanceof Problem ? e.message : 'Не загрузились пешеходные дорожки. Попробуй снова.',
+    })
   }
 }

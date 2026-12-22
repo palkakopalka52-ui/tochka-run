@@ -17,13 +17,14 @@ const app = express()
 app.use(
   helmet({
     strictTransportSecurity: false,
+    referrerPolicy: { policy: 'strict-origin-when-cross-origin' },
     contentSecurityPolicy: dev
       ? false
       : {
           directives: {
             'upgrade-insecure-requests': null,
             'connect-src': ["'self'"],
-            'img-src': ["'self'", 'data:', 'blob:'],
+            'img-src': ["'self'", 'data:', 'blob:', 'https://tile.openstreetmap.org'],
             'frame-ancestors': ["'none'"],
           },
         },
@@ -34,7 +35,24 @@ app.use((_, res, next) => {
   next()
 })
 const limits = new Map<string, number>()
-setInterval(() => limits.clear(), 60_000).unref()
+const routeLimits = new Map<string, number>()
+setInterval(() => {
+  limits.clear()
+  routeLimits.clear()
+}, 60_000).unref()
+// Bound network and graph work separately, leaving finish and delete available.
+let routing = 0
+async function withRouteLimit<T>(ip: string = 'local', calculate: () => Promise<T>) {
+  const count = (routeLimits.get(ip) ?? 0) + 1
+  if (count > 60 || routing >= 4) throw new Problem('Слишком много маршрутов. Попробуй чуть позже.', 429)
+  routeLimits.set(ip, count)
+  routing++
+  try {
+    return await calculate()
+  } finally {
+    routing--
+  }
+}
 app.use('/api', (req, res, next) => {
   res.set('Cache-Control', 'no-store')
   const ip = req.ip ?? 'local'
@@ -75,12 +93,16 @@ app.get('/api/rankings', session, (req, res) => {
     throw new Problem('Проверь месяц.', 400)
   res.json(game.ranks(res.locals.owner, req.query.month))
 })
-app.post('/api/route', express.json({ limit: '4kb' }), session, (req, res) =>
-  res.json(previewRoute(req.body)),
-)
-app.post('/api/action', express.json({ limit: '3mb' }), session, (req, res) => {
+app.post('/api/route', express.json({ limit: '4kb' }), session, async (req, res) => {
+  const plan = await withRouteLimit(req.ip, () => previewRoute(req.body))
+  if (!game.exists(res.locals.owner)) throw new Problem('Обнови страницу для входа.', 403)
+  res.json(plan)
+})
+app.post('/api/action', express.json({ limit: '3mb' }), session, async (req, res) => {
   if (req.query.mode !== 'gps' && req.query.mode !== 'demo') throw new Problem('Выбери режим.', 400)
-  res.json(game.act(res.locals.owner, res.locals.mode, req.body))
+  const action = () => game.actAsync(res.locals.owner, res.locals.mode, req.body)
+  const planning = req.body?.type === 'draw' || req.body?.type === 'custom'
+  res.json(await (planning ? withRouteLimit(req.ip, action) : action()))
 })
 app.post(
   '/api/delete',

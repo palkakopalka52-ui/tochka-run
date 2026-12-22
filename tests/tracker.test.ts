@@ -140,7 +140,7 @@ test('Геолокация уточняет старт, выбирает луч�
   emit(sample(0, 0, 0))
   emit(sample(10, 1, 72))
   emit(sample(20, 2, 85))
-  emit(sample(20000, 3, 2))
+  emit({ ...sample(0, 3, 2), lat: 99 })
   t.mock.timers.tick(6500)
   const best = await rough
   assert.deepEqual(best.point, pos(10))
@@ -162,9 +162,12 @@ test('Геолокация уточняет старт, выбирает луч�
   assert.equal(preview.accuracy, 800)
   assert.equal(best.previewOnly, false)
   const outside = locate(false, 'local')
-  emit(sample(20000, 1))
+  emit({ ...sample(0, 1), lat: 55.75, lon: 37.62 })
+  assert.deepEqual((await outside).point, { lat: 55.75, lon: 37.62 })
+  const invalid = locate(false, 'local')
+  emit({ ...sample(0, 1), lat: 91 })
   t.mock.timers.tick(6500)
-  await assert.rejects(outside, /Ростов/)
+  await assert.rejects(invalid, /Координаты/)
 
   const denied = locate(false, 'local')
   emit(sample(0, 1, 80))
